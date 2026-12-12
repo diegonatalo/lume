@@ -22,3 +22,38 @@ export const selectedEdited = (
   photos: readonly GalleryPhoto[],
   selection: ReadonlySet<string>
 ): number => photos.filter((p) => p.lumeMark !== null && selection.has(p.name)).length
+
+/**
+ * Selection after the folder changed on disk: photos still there keep their
+ * state, new ones start with the default, removed ones drop out.
+ */
+export const mergeSelection = (
+  before: readonly GalleryPhoto[],
+  selection: ReadonlySet<string>,
+  after: readonly GalleryPhoto[]
+): Set<string> => {
+  const known = new Set(before.map((p) => p.name))
+  return new Set(
+    after
+      .filter((p) => (known.has(p.name) ? selection.has(p.name) : p.includedByDefault))
+      .map((p) => p.name)
+  )
+}
+
+/** "2 fotos novas e 1 removida", or null when the names did not change. */
+export const describeFolderChange = (
+  before: readonly GalleryPhoto[],
+  after: readonly GalleryPhoto[]
+): string | null => {
+  const old = new Set(before.map((p) => p.name))
+  const now = new Set(after.map((p) => p.name))
+  const added = after.filter((p) => !old.has(p.name)).length
+  const removed = before.filter((p) => !now.has(p.name)).length
+  const parts: string[] = []
+  if (added) parts.push(added === 1 ? '1 foto nova' : `${added} fotos novas`)
+  if (removed) {
+    const noun = added ? '' : removed === 1 ? ' foto' : ' fotos'
+    parts.push(`${removed}${noun} ${removed === 1 ? 'removida' : 'removidas'}`)
+  }
+  return parts.length ? `Pasta atualizada: ${parts.join(' e ')}.` : null
+}

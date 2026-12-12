@@ -8,6 +8,7 @@ import type { FolderView } from '../shared/ipc'
 import { validateFolderName } from '../shared/naming'
 import { createFolderAccess, folderName } from './folders'
 import { AppError, registerIpcHandlers, sendEvent } from './ipc'
+import { createFolderWatcher, type FolderWatcher } from './watcher'
 import { createJobManager } from './jobs'
 import { createPresetCompiler } from './preset-compiler'
 import { createPresetStore } from './preset-store'
@@ -72,11 +73,41 @@ void app.whenReady().then(() => {
   const photoPaths = new Map<string, string>()
   registerImageProtocol(previews, (hash) => photoPaths.get(hash), presetStore.find)
 
-  const openFolder = async (folder: string): Promise<FolderView> => {
+  const viewFolder = async (folder: string): Promise<FolderView> => {
     const photos = analyzeGallery(await scanner.scanFolder(folder))
     for (const photo of photos) photoPaths.set(photo.hash, join(folder, photo.name))
-    await settings.addRecent(folder)
     return { path: folder, name: folderName(folder), photos, running: jobs.isRunning(folder) }
+  }
+
+  // One watched folder per window: the one its screen shows.
+  const watchers = new Map<number, FolderWatcher>()
+  const watchFor = (sender: Electron.WebContents, folder: string): void => {
+    let watcher = watchers.get(sender.id)
+    if (!watcher) {
+      watcher = createFolderWatcher({
+        onChange: (changed) => {
+          viewFolder(changed).then(
+            (view) => sendEvent(sender, 'folder:changed', view),
+            (error) => console.warn('[watch] rescan failed', error)
+          )
+        },
+        onError: (failed) => console.warn('[watch] cannot watch', failed)
+      })
+      watchers.set(sender.id, watcher)
+      const id = sender.id
+      sender.once('destroyed', () => {
+        watchers.get(id)?.stop()
+        watchers.delete(id)
+      })
+    }
+    watcher.watch(folder)
+  }
+
+  const openFolder = async (folder: string, sender: Electron.WebContents): Promise<FolderView> => {
+    const view = await viewFolder(folder)
+    await settings.addRecent(folder)
+    watchFor(sender, folder)
+    return view
   }
 
   const recent = async (): Promise<{ path: string; name: string }[]> =>
@@ -113,9 +144,11 @@ void app.whenReady().then(() => {
         : await dialog.showOpenDialog(options)
       const chosen = result.filePaths[0]
       if (result.canceled || !chosen) return null
-      return openFolder(await access.authorize(access.allow(chosen)))
+      return openFolder(await access.authorize(access.allow(chosen)), event.sender)
     },
-    'folder:open': async ({ path }) => openFolder(await access.authorize(path)),
+    'folder:open': async ({ path }, event) =>
+      openFolder(await access.authorize(path), event.sender),
+    'folder:close': async (_input, event) => watchers.get(event.sender.id)?.stop(),
     'folder:recent': recent,
     'folder:forget': async ({ path }) => {
       await settings.removeRecent(path)

@@ -74,6 +74,8 @@ export const ipcContract = {
   'folder:forget': { input: folderInputSchema, output: {} as RecentFolder[] },
   /** Shows the folder (or an output folder inside it) in the system file manager. */
   'folder:reveal': { input: revealInputSchema, output: undefined as void },
+  /** Stops watching the open folder (the screen went back to the start). */
+  'folder:close': { input: none, output: undefined as void },
   'job:start': { input: jobRequestSchema, output: {} as JobStartResult },
   'job:cancel': { input: jobCancelSchema, output: {} as boolean }
 } as const
@@ -89,9 +91,11 @@ export const ipcChannels = Object.keys(ipcContract) as IpcChannel[]
 export type IpcEvents = {
   'job:progress': JobProgress
   'job:done': JobSummary
+  /** The open folder changed on disk: photos added, removed or replaced. */
+  'folder:changed': FolderView
 }
 export type IpcEventName = keyof IpcEvents
-export const ipcEventNames: IpcEventName[] = ['job:progress', 'job:done']
+export const ipcEventNames: IpcEventName[] = ['job:progress', 'job:done', 'folder:changed']
 
 export type IpcError = { code: string; message: string }
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcError }

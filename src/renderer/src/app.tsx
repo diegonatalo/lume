@@ -24,7 +24,10 @@ export const App = (): React.JSX.Element => {
       folder={folder}
       presets={presets}
       onPresetsChanged={reloadPresets}
-      onClose={() => setFolder(null)}
+      onClose={() => {
+        call('folder:close').catch(() => {})
+        setFolder(null)
+      }}
     />
   ) : (
     <StartScreen onOpen={setFolder} />

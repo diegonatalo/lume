@@ -14,7 +14,8 @@ export const allowedChannels: readonly IpcChannel[] = [
   'folder:recent',
   'folder:forget',
   'folder:reveal',
+  'folder:close',
   'job:start',
   'job:cancel'
 ]
-export const allowedEvents: readonly IpcEventName[] = ['job:progress', 'job:done']
+export const allowedEvents: readonly IpcEventName[] = ['job:progress', 'job:done', 'folder:changed']

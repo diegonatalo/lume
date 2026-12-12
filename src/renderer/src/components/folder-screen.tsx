@@ -3,7 +3,14 @@ import type { GalleryPhoto } from '../../../shared/gallery'
 import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
 import { call, messageOf } from '../lib/api'
-import { defaultSelection, selectedEdited, selectedInOrder, toggle } from '../lib/selection'
+import {
+  defaultSelection,
+  describeFolderChange,
+  mergeSelection,
+  selectedEdited,
+  selectedInOrder,
+  toggle
+} from '../lib/selection'
 import { countLabel, summaryText } from '../lib/summary'
 import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
@@ -32,6 +39,9 @@ export const FolderScreen = ({
   onPresetsChanged,
   onClose
 }: Props): React.JSX.Element => {
+  // The folder is watched: the list follows photos added or removed on disk.
+  const [photos, setPhotos] = useState(folder.photos)
+  const photosRef = useRef(photos)
   const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
@@ -72,6 +82,18 @@ export const FolderScreen = ({
   }, [])
 
   useEffect(() => {
+    return window.lume.on('folder:changed', (view) => {
+      if (view.path !== folder.path) return
+      const before = photosRef.current
+      photosRef.current = view.photos
+      setPhotos(view.photos)
+      setSelection((selected) => mergeSelection(before, selected, view.photos))
+      const change = describeFolderChange(before, view.photos)
+      if (change) setStatus(change)
+    })
+  }, [folder.path])
+
+  useEffect(() => {
     const offProgress = window.lume.on('job:progress', (progress) => {
       if (progress.jobId !== jobId.current) return
       setJob({ id: progress.jobId, total: progress.total, done: progress.done })
@@ -90,7 +112,7 @@ export const FolderScreen = ({
     if (busy) return
     setDialog(null)
     setError('')
-    const include = selectedInOrder(folder.photos, selection)
+    const include = selectedInOrder(photos, selection)
     if (include.length === 0) {
       setError('Selecione ao menos uma foto.')
       return
@@ -167,20 +189,25 @@ export const FolderScreen = ({
   const closeEditor = (message?: string): void => {
     setEditing(false)
     if (message) setStatus(message)
-    // The folder screen comes back on the next render.
-    requestAnimationFrame(() => editButton.current?.focus())
   }
+
+  // Back from the editor: the focus returns to the button that opened it.
+  const wasEditing = useRef(false)
+  useEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
 
   const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
-  const edited = selectedEdited(folder.photos, selection)
+  const edited = selectedEdited(photos, selection)
 
   if (editing && preset) {
     return (
       <PresetEditor
         preset={preset}
-        photos={folder.photos}
-        initialPhoto={folder.photos.find((p) => selection.has(p.name))?.hash ?? null}
+        photos={photos}
+        initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
         onClose={() => closeEditor()}
         onSaved={async (saved) => {
           await onPresetsChanged()
@@ -211,7 +238,7 @@ export const FolderScreen = ({
           >
             {folder.name}
           </h1>
-          <p className="text-ink-300 text-sm">{countLabel(folder.photos.length, selection.size)}</p>
+          <p className="text-ink-300 text-sm">{countLabel(photos.length, selection.size)}</p>
         </div>
       </header>
 
@@ -250,7 +277,7 @@ export const FolderScreen = ({
             Editar preset
           </Button>
           <Button onClick={importCube}>Importar .cube</Button>
-          <Button onClick={() => setSelection(new Set(folder.photos.map((p) => p.name)))}>
+          <Button onClick={() => setSelection(new Set(photos.map((p) => p.name)))}>
             Marcar todas
           </Button>
           <Button onClick={() => setSelection(new Set())}>Desmarcar todas</Button>
@@ -312,18 +339,13 @@ export const FolderScreen = ({
         )}
       </section>
 
-      {folder.photos.length === 0 ? (
+      {photos.length === 0 ? (
         <p className="text-ink-300 px-6">
           Nenhuma foto nesta pasta. O Lume lê JPEG, PNG, WebP e AVIF que estejam direto na pasta
           (não nas subpastas).
         </p>
       ) : (
-        <Gallery
-          photos={folder.photos}
-          selection={selection}
-          onToggle={onToggle}
-          onCompare={onCompare}
-        />
+        <Gallery photos={photos} selection={selection} onToggle={onToggle} onCompare={onCompare} />
       )}
 
       {dialog?.kind === 'compare' && preset && (
