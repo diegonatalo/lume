@@ -28,28 +28,30 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 ## Destaques
 
 - **Fiel ao script aprovado.** O preset dark-aesthetic reproduz o script em Python que o originou: o teste compara com referências geradas por ele e exige diferença média abaixo de 1/255 por canal.
-- **Preset como LUT 3D.** Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A mesma LUT servirá para a prévia em WebGL.
+- **Preset como LUT 3D.** Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A prévia do editor usa a mesma LUT como textura 3D em WebGL2 e fica a menos de um nível da foto gravada.
 - **Nada é refeito à toa.** Um manifesto com o SHA-256 de cada original e a versão do preset faz a segunda aplicação pular o que já está pronto e refazer só o que mudou.
 - **Seguro por padrão.** Renderer em sandbox, sem Node, com IPC tipado e validado com zod; as imagens chegam por um protocolo próprio, endereçadas pelo hash, nunca por file://.
 - **Testado de verdade.** Vitest na lógica e Playwright abrindo o app compilado numa pasta de fixtures, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux.
 
 ## Funcionalidades
 
-- **Abrir uma pasta.** Pelo diálogo do sistema ou pela lista de pastas recentes. Só os arquivos do nível de cima entram: JPEG, PNG, WebP e AVIF.
-- **Galeria.** Virtualizada, com miniaturas em cache pelo hash do conteúdo, para pastas com centenas de fotos.
-- **Antes e depois.** A original e a versão com o preset lado a lado, com a orientação EXIF aplicada.
-- **Aplicar em paralelo.** Um worker por núcleo (menos um), com progresso, cancelamento e um resumo no fim: editadas, puladas e duplicadas.
+- **Pasta aberta e observada.** Pelo diálogo ou pelas recentes; JPEG, PNG, WebP e AVIF do nível de cima. Fotos que entram ou saem aparecem na hora.
+- **Galeria.** Virtualizada, com miniaturas em cache pelo hash do conteúdo e antes e depois lado a lado, para pastas com centenas de fotos.
+- **Duplicatas e parecidas.** Cópias idênticas são editadas uma vez só; fotos quase iguais (dHash) ganham o selo “Parecida”, sem sair da seleção.
+- **Editor com prévia ao vivo.** Quinze controles de cor, luz, sombras, desbotado e vinheta, com a prévia em WebGL2 (ou na CPU) a cada mudança.
+- **Presets próprios e .cube.** Quatro presets prontos; salve variações (alterar um sobe a versão dele) ou importe uma LUT 3D .cube do Resolve ou da Adobe.
+- **Aplicar em paralelo.** Só nas fotos marcadas, com um worker por núcleo (menos um), progresso, cancelamento e um resumo no fim.
 - **Originais intocadas.** A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume.
-- **Duplicatas e fotos já editadas.** Cópias idênticas recebem o selo “Duplicada” e são editadas uma vez só; fotos com a marca do Lume ficam de fora, para o efeito não se somar.
-- **Sem sobrescrever em silêncio.** Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; pasta com o mesmo nome que não é do Lume pede outro nome.
+- **Sem sobrescrever em silêncio.** Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; fotos já editadas pelo Lume ficam de fora.
 - **Gravação atômica.** Cada foto é gravada num .tmp e renomeada no fim; fechar o app no meio não deixa arquivo pela metade.
 
 ## Como funciona
 
 | Etapa | O que acontece |
 |---|---|
-| **Abrir a pasta** | O processo principal lista as fotos do nível de cima, calcula o SHA-256 de cada uma e procura a marca do Lume nos metadados. Duplicatas exatas são agrupadas pelo hash. |
-| **Preset** | Um JSON versionado com as operações de cor e a vinheta. As operações viram uma LUT 3D de 33³; a vinheta é aplicada depois, pela posição do pixel. |
+| **Abrir a pasta** | O processo principal lista as fotos do nível de cima, calcula o SHA-256 de cada uma procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). A pasta continua observada enquanto está aberta. |
+| **Preset** | Um JSON versionado com as operações de cor, a vinheta e, se veio de um `.cube`, a LUT importada. Tudo vira uma LUT 3D de 33³ (ou maior, se o `.cube` for maior); a vinheta é aplicada depois, pela posição do pixel. |
+| **Prévia** | O editor compila a LUT na interface a cada mudança e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento da CPU. |
 | **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. |
 | **Editar** | Um worker por núcleo (menos um) decodifica com o sharp (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
 | **Gravar** | O processo principal renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. |
@@ -116,15 +118,19 @@ src/
   shared/       código puro dos dois lados
     presets/    presets em JSON, schema e operações de cor
     lut.ts      LUT 3D e interpolação tetraédrica
+    cube.ts     leitura e escrita de LUTs .cube
+    similar.ts  dHash e grupos de fotos parecidas
     plan.ts     o que cada aplicação faz (pular, refazer, copiar, renomear)
     ipc.ts      contrato do IPC, validado com zod
   main/         processo principal
     jobs.ts     fila de trabalhos, manifesto e gravação atômica
     worker.ts   edição em worker_threads (sharp)
     protocol.ts miniaturas e prévias por lume://
+    preset-store.ts presets do usuário e LUTs importadas
+    watcher.ts  observa a pasta aberta
     fixtures/   fotos sintéticas e as referências do dark.py
   preload/      ponte mínima window.lume
-  renderer/     interface em React e Tailwind
+  renderer/     interface em React e Tailwind (editor e prévia em WebGL2)
 e2e/            testes de ponta a ponta (Playwright com Electron)
 scripts/        geração das fotos sintéticas
 docs/readme/    textos deste README (gerado pelo readme-kit)
@@ -134,9 +140,8 @@ docs/readme/    textos deste README (gerado pelo readme-kit)
 
 ## Próximos passos
 
-- [ ] Fase 2: mais presets, editor com sliders e prévia ao vivo em WebGL2 (a mesma LUT como textura 3D), presets próprios e importação de `.cube`.
-- [ ] Fase 2: fotos parecidas (dHash de 64 bits), observar a pasta e aplicar só nas selecionadas.
 - [ ] Fase 3: instalador com o electron-builder e "Abrir no Lume" no menu de contexto do Explorer.
+- [ ] Prévia do editor em tela cheia, com zoom em 100%.
 
 ## Créditos e licença
 

@@ -52,7 +52,7 @@
     },
     {
       "title": "Preset como LUT 3D",
-      "desc": "Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A mesma LUT servirá para a prévia em WebGL."
+      "desc": "Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A prévia do editor usa a mesma LUT como textura 3D em WebGL2 e fica a menos de um nível da foto gravada."
     },
     {
       "title": "Nada é refeito à toa",
@@ -69,32 +69,36 @@
   ],
   "features": [
     {
-      "title": "Abrir uma pasta",
-      "desc": "Pelo diálogo do sistema ou pela lista de pastas recentes. Só os arquivos do nível de cima entram: JPEG, PNG, WebP e AVIF."
+      "title": "Pasta aberta e observada",
+      "desc": "Pelo diálogo ou pelas recentes; JPEG, PNG, WebP e AVIF do nível de cima. Fotos que entram ou saem aparecem na hora."
     },
     {
       "title": "Galeria",
-      "desc": "Virtualizada, com miniaturas em cache pelo hash do conteúdo, para pastas com centenas de fotos."
+      "desc": "Virtualizada, com miniaturas em cache pelo hash do conteúdo e antes e depois lado a lado, para pastas com centenas de fotos."
     },
     {
-      "title": "Antes e depois",
-      "desc": "A original e a versão com o preset lado a lado, com a orientação EXIF aplicada."
+      "title": "Duplicatas e parecidas",
+      "desc": "Cópias idênticas são editadas uma vez só; fotos quase iguais (dHash) ganham o selo “Parecida”, sem sair da seleção."
+    },
+    {
+      "title": "Editor com prévia ao vivo",
+      "desc": "Quinze controles de cor, luz, sombras, desbotado e vinheta, com a prévia em WebGL2 (ou na CPU) a cada mudança."
+    },
+    {
+      "title": "Presets próprios e .cube",
+      "desc": "Quatro presets prontos; salve variações (alterar um sobe a versão dele) ou importe uma LUT 3D .cube do Resolve ou da Adobe."
     },
     {
       "title": "Aplicar em paralelo",
-      "desc": "Um worker por núcleo (menos um), com progresso, cancelamento e um resumo no fim: editadas, puladas e duplicadas."
+      "desc": "Só nas fotos marcadas, com um worker por núcleo (menos um), progresso, cancelamento e um resumo no fim."
     },
     {
       "title": "Originais intocadas",
       "desc": "A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume."
     },
     {
-      "title": "Duplicatas e fotos já editadas",
-      "desc": "Cópias idênticas recebem o selo “Duplicada” e são editadas uma vez só; fotos com a marca do Lume ficam de fora, para o efeito não se somar."
-    },
-    {
       "title": "Sem sobrescrever em silêncio",
-      "desc": "Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; pasta com o mesmo nome que não é do Lume pede outro nome."
+      "desc": "Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; fotos já editadas pelo Lume ficam de fora."
     },
     {
       "title": "Gravação atômica",
