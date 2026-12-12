@@ -32,14 +32,19 @@ export const stubFolderDialog = (app: ElectronApplication, dir: string): Promise
 
 /**
  * A folder that exercises every rule: three photos, an exact duplicate, a name
- * collision (scene.jpg and scene.png) and a photo the app already edited.
+ * collision that is also a similar photo (scene.jpg and scene.png) and a photo the app already edited.
  */
 const makePhotoFolder = async (): Promise<string> => {
   const dir = mkdtempSync(join(tmpdir(), 'lume-e2e-photos-'))
   copyFileSync(join(SOURCES, 'gradient.png'), join(dir, 'gradient.png'))
   copyFileSync(join(SOURCES, 'gradient.png'), join(dir, 'outra.png'))
   copyFileSync(join(SOURCES, 'scene.jpg'), join(dir, 'scene.jpg'))
-  copyFileSync(join(SOURCES, 'noise.png'), join(dir, 'scene.png'))
+  // Same scene, upright and smaller: a similar photo (and a name collision).
+  await sharp(join(SOURCES, 'scene.jpg'))
+    .autoOrient()
+    .resize({ width: 240 })
+    .png()
+    .toFile(join(dir, 'scene.png'))
   copyFileSync(join(SOURCES, 'tones.webp'), join(dir, 'tones.webp'))
   await sharp(join(SOURCES, 'alpha.png'))
     .jpeg({ quality: 90 })
@@ -74,3 +79,6 @@ export const test = base.extend<Fixtures>({
 })
 
 export { expect } from '@playwright/test'
+
+/** Stubs the dialog to return `file` (used for the .cube import). */
+export const stubFileDialog = stubFolderDialog

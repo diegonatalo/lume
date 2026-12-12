@@ -10,6 +10,15 @@ describe('built-in presets', () => {
     for (const preset of presets) expect(presetSchema.safeParse(preset).success).toBe(true)
   })
 
+  it('ship four looks, dark-aesthetic first', () => {
+    expect(presets.map((p) => p.id)).toEqual([
+      'dark-aesthetic',
+      'film-warm',
+      'bw-matte',
+      'clean-bright'
+    ])
+  })
+
   it('include dark-aesthetic v1', () => {
     expect(findPreset('dark-aesthetic')).toMatchObject({ id: 'dark-aesthetic', version: 1 })
     expect(findPreset('nope')).toBeUndefined()
@@ -40,6 +49,43 @@ describe('canonicalJson', () => {
 })
 
 describe('operations', () => {
+  it('neutral settings leave the color untouched', () => {
+    const c: [number, number, number] = [0.8, 0.5, 0.2]
+    expect(applyOperation(c, { type: 'white-balance', temperature: 0, tint: 0 })).toEqual(c)
+    expect(applyOperation(c, { type: 'exposure', stops: 0 })).toEqual(c)
+    expect(applyOperation(c, { type: 'contrast', amount: 0 })).toEqual(c)
+  })
+
+  it('white balance warms, cools and tints', () => {
+    const [r, , b] = applyOperation([0.5, 0.5, 0.5], {
+      type: 'white-balance',
+      temperature: 1,
+      tint: 0
+    })
+    expect(r).toBeGreaterThan(0.5)
+    expect(b).toBeLessThan(0.5)
+    const [, g] = applyOperation([0.5, 0.5, 0.5], {
+      type: 'white-balance',
+      temperature: 0,
+      tint: 1
+    })
+    expect(g).toBeLessThan(0.5)
+  })
+
+  it('exposure works in stops', () => {
+    expect(applyOperation([0.25, 0.1, 0], { type: 'exposure', stops: 1 })).toEqual([0.5, 0.2, 0])
+  })
+
+  it('contrast keeps black, white and mid-gray and pushes the rest away from the middle', () => {
+    const op = { type: 'contrast', amount: 1 } as const
+    expect(applyOperation([0, 0.5, 1], op)).toEqual([0, 0.5, 1])
+    const [dark, , light] = applyOperation([0.25, 0.5, 0.75], op)
+    expect(dark).toBeLessThan(0.25)
+    expect(light).toBeGreaterThan(0.75)
+    const [flatDark] = applyOperation([0.25, 0.5, 0.75], { type: 'contrast', amount: -1 })
+    expect(flatDark).toBeGreaterThan(0.25)
+  })
+
   it('saturation 0 gives the luma on every channel', () => {
     const [r, g, b] = applyOperation([1, 0, 0], { type: 'saturation', amount: 0 })
     expect(r).toBeCloseTo(0.299)

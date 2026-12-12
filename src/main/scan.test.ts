@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { findPreset } from '../shared/presets'
 import { compilePreset, renderJpeg } from './render'
-import { createScanner, findLumeMark } from './scan'
+import { hammingDistance, SIMILAR_THRESHOLD } from '../shared/similar'
+import { sharp } from './sharp-setup'
+import { createScanner, findLumeMark, readDhash } from './scan'
 
 const sources = join(__dirname, 'fixtures', 'sources')
 let folder: string
@@ -23,6 +25,28 @@ describe('findLumeMark', () => {
   it('returns null without a mark', () => {
     expect(findLumeMark(undefined)).toBeNull()
     expect(findLumeMark(Buffer.from('Exif\0\0Canon'))).toBeNull()
+  })
+})
+
+describe('readDhash', () => {
+  it('is close for a re-encoded, resized copy and far for another photo', async () => {
+    const original = join(sources, 'scene.jpg')
+    const copy = join(folder, 'copy.webp')
+    // Turned upright and saved at half size, without the orientation tag.
+    await sharp(original).autoOrient().resize({ width: 300 }).webp({ quality: 60 }).toFile(copy)
+    const [a, b, other] = await Promise.all([
+      readDhash(original),
+      readDhash(copy),
+      readDhash(join(sources, 'noise.png'))
+    ])
+    expect(a).toMatch(/^[0-9a-f]{16}$/)
+    expect(hammingDistance(a!, b!)).toBeLessThanOrEqual(SIMILAR_THRESHOLD)
+    expect(hammingDistance(a!, other!)).toBeGreaterThan(2 * SIMILAR_THRESHOLD)
+  })
+
+  it('is null for a file that is not an image', async () => {
+    writeFileSync(join(folder, 'fake.jpg'), 'not a jpeg')
+    expect(await readDhash(join(folder, 'fake.jpg'))).toBeNull()
   })
 })
 

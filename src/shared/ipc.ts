@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { GalleryPhoto } from './gallery'
 import type { JobProgress, JobStartResult, JobSummary } from './jobs'
+import type { CubeLut } from './cube'
+import { presetDraftSchema, presetIdSchema, type Preset } from './presets/schema'
 
 /**
  * Typed IPC contract between the renderer and the main process.
@@ -15,7 +17,8 @@ export type AppInfo = {
   platform: NodeJS.Platform
 }
 
-export type PresetSummary = { id: string; name: string; description: string; version: number }
+/** A preset as the interface sees it: its full definition and whether it ships with the app. */
+export type PresetInfo = Preset & { builtIn: boolean }
 
 export type FolderView = {
   path: string
@@ -46,13 +49,23 @@ export const jobRequestSchema = z.object({
   outputName: z.string().max(255).optional()
 })
 
+export const presetDeleteSchema = z.object({ id: presetIdSchema })
+export const cubeDataSchema = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+
 export const jobCancelSchema = z.object({ jobId: z.string().uuid() })
 
 const none = z.undefined()
 
 export const ipcContract = {
   'app:info': { input: none, output: {} as AppInfo },
-  'presets:list': { input: none, output: {} as PresetSummary[] },
+  'presets:list': { input: none, output: {} as PresetInfo[] },
+  /** Creates (no id) or updates one of the user's presets. */
+  'presets:save': { input: presetDraftSchema, output: {} as PresetInfo },
+  'presets:delete': { input: presetDeleteSchema, output: undefined as void },
+  /** Opens the file dialog for a .cube LUT and creates a preset from it. Null if canceled. */
+  'presets:import-cube': { input: none, output: {} as PresetInfo | null },
+  /** The LUT of an imported cube, for the live preview. */
+  'presets:cube': { input: cubeDataSchema, output: {} as CubeLut },
   /** Opens the system folder dialog and scans the chosen folder. Null if canceled. */
   'folder:pick': { input: none, output: {} as FolderView | null },
   /** Scans a folder picked before (recent list or this session). */
@@ -61,6 +74,8 @@ export const ipcContract = {
   'folder:forget': { input: folderInputSchema, output: {} as RecentFolder[] },
   /** Shows the folder (or an output folder inside it) in the system file manager. */
   'folder:reveal': { input: revealInputSchema, output: undefined as void },
+  /** Stops watching the open folder (the screen went back to the start). */
+  'folder:close': { input: none, output: undefined as void },
   'job:start': { input: jobRequestSchema, output: {} as JobStartResult },
   'job:cancel': { input: jobCancelSchema, output: {} as boolean }
 } as const
@@ -76,9 +91,11 @@ export const ipcChannels = Object.keys(ipcContract) as IpcChannel[]
 export type IpcEvents = {
   'job:progress': JobProgress
   'job:done': JobSummary
+  /** The open folder changed on disk: photos added, removed or replaced. */
+  'folder:changed': FolderView
 }
 export type IpcEventName = keyof IpcEvents
-export const ipcEventNames: IpcEventName[] = ['job:progress', 'job:done']
+export const ipcEventNames: IpcEventName[] = ['job:progress', 'job:done', 'folder:changed']
 
 export type IpcError = { code: string; message: string }
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcError }

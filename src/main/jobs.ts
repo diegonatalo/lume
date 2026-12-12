@@ -13,11 +13,12 @@ import { MANIFEST_NAME, TMP_SUFFIX, validateFolderName } from '../shared/naming'
 import { planJob, versionedFolderName, type PlanTask } from '../shared/plan'
 import { canonicalJson, findPreset, presetParams } from '../shared/presets'
 import type { Preset } from '../shared/presets/schema'
+import { compilePreset, type CompiledPreset } from '../shared/compile'
 import { sha256, writeFileAtomic } from './files'
 import { AppError } from './ipc'
 import type { Scanner } from './scan'
 
-export type RenderRequest = { sourcePath: string; outputPath: string; preset: Preset }
+export type RenderRequest = { sourcePath: string; outputPath: string; compiled: CompiledPreset }
 
 /** Runs the heavy part (decode, LUT, encode, write). Worker pool in the app, inline in tests. */
 export type Executor = {
@@ -72,6 +73,10 @@ export const paramsHashOf = (preset: Preset): string => sha256(canonicalJson(pre
 
 type Options = {
   scanner: Scanner
+  /** Built-in and user presets. Defaults to the built-in ones. */
+  resolvePreset?: (id: string) => Promise<Preset | undefined>
+  /** Bakes a preset into a LUT (loading its .cube if it has one). Defaults to presets without cube. */
+  compile?: (preset: Preset) => Promise<CompiledPreset>
   createExecutor: () => Executor
   now?: () => Date
 }
@@ -86,6 +91,8 @@ export type JobManager = {
 export const createJobManager = ({
   scanner,
   createExecutor,
+  resolvePreset = async (id) => findPreset(id),
+  compile = async (preset) => compilePreset(preset),
   now = () => new Date()
 }: Options): JobManager => {
   /** One job per folder: the key is the source folder. */
@@ -95,7 +102,7 @@ export const createJobManager = ({
     const { folder } = request
     if (running.has(folder))
       throw new AppError('busy', 'Já existe uma aplicação em andamento nesta pasta.')
-    const preset = findPreset(request.presetId)
+    const preset = await resolvePreset(request.presetId)
     if (!preset) throw new AppError('unknown-preset', 'Preset não encontrado.')
     const presetRef = { id: preset.id, version: preset.version, paramsHash: paramsHashOf(preset) }
 
@@ -148,6 +155,7 @@ export const createJobManager = ({
       if (!manifest) await writeFileAtomic(manifestPath, JSON.stringify(current, null, 2))
 
       const { tasks, skipped } = result.plan
+      const compiled = await compile(preset)
       void run({
         jobId,
         folder,
@@ -155,7 +163,7 @@ export const createJobManager = ({
         outputName,
         tasks,
         skipped: skipped.length,
-        preset,
+        compiled,
         presetRef,
         isCanceled: () => canceled,
         record: (task) => {
@@ -188,7 +196,7 @@ export const createJobManager = ({
     outputName: string
     tasks: PlanTask[]
     skipped: number
-    preset: Preset
+    compiled: CompiledPreset
     presetRef: { paramsHash: string }
     isCanceled: () => boolean
     /** Adds the task to the manifest and returns the manifest's new text. */
@@ -198,7 +206,7 @@ export const createJobManager = ({
   }
 
   const run = async (input: RunInput): Promise<void> => {
-    const { jobId, folder, outputDir, tasks, preset, listener } = input
+    const { jobId, folder, outputDir, tasks, compiled, listener } = input
     const failed: JobFailure[] = []
     let rendered = 0
     let copied = 0
@@ -219,7 +227,7 @@ export const createJobManager = ({
       const outputPath = join(outputDir, task.output)
       const tmp = outputPath + TMP_SUFFIX
       try {
-        await executor.render({ sourcePath: join(folder, task.source), outputPath: tmp, preset })
+        await executor.render({ sourcePath: join(folder, task.source), outputPath: tmp, compiled })
         await rename(tmp, outputPath)
         rendered++
         finish(task, true)

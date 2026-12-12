@@ -68,6 +68,14 @@ export const PhotoCard = memo(function PhotoCard({
               Duplicada<span className="sr-only"> de {photo.duplicateOf}</span>
             </span>
           )}
+          {photo.similarGroup !== null && (
+            <span
+              className="rounded bg-sky-900 px-1.5 py-0.5 text-xs text-sky-100"
+              title={`Parecida com outras fotos do grupo ${photo.similarGroup}`}
+            >
+              Parecida<span className="sr-only">, grupo</span> {photo.similarGroup}
+            </span>
+          )}
           {photo.lumeMark && (
             <span className="rounded bg-amber-900 px-1.5 py-0.5 text-xs text-amber-100">
               Já editada

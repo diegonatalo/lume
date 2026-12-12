@@ -1,21 +1,8 @@
 import { sharp } from './sharp-setup'
-import { compileLut, type Lut3d } from '../shared/lut'
-import { colorTransform } from '../shared/presets/operations'
-import { presetMark } from '../shared/presets'
-import type { Preset } from '../shared/presets/schema'
+import type { CompiledPreset } from '../shared/compile'
 import { processPixels } from '../shared/process'
 
-export type CompiledPreset = {
-  preset: Preset
-  lut: Lut3d
-  mark: string
-}
-
-export const compilePreset = (preset: Preset, lutSize?: number): CompiledPreset => ({
-  preset,
-  lut: compileLut(colorTransform(preset.operations), lutSize),
-  mark: presetMark(preset)
-})
+export { compilePreset, type CompiledPreset } from '../shared/compile'
 
 export type DecodedImage = { data: Uint8Array; width: number; height: number }
 
@@ -46,7 +33,7 @@ export const decodeRgb = async (
 
 /** Applies the preset's LUT and vignette to decoded pixels. */
 export const applyPreset = (compiled: CompiledPreset, image: DecodedImage): Uint8Array =>
-  processPixels(compiled.lut, image.data, image.width, image.height, compiled.preset.vignette)
+  processPixels(compiled.lut, image.data, image.width, image.height, compiled.vignette)
 
 /**
  * The full edit: JPEG quality 97 without chroma subsampling (4:4:4). The only

@@ -1,16 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
-import type { FolderView, PresetSummary } from '../../../shared/ipc'
+import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
 import { call, messageOf } from '../lib/api'
-import { defaultSelection, selectedEdited, selectedInOrder, toggle } from '../lib/selection'
+import {
+  defaultSelection,
+  describeFolderChange,
+  mergeSelection,
+  selectedEdited,
+  selectedInOrder,
+  toggle
+} from '../lib/selection'
 import { countLabel, summaryText } from '../lib/summary'
 import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
 import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
+import { PresetEditor } from './preset-editor'
 
-type Props = { folder: FolderView; presets: PresetSummary[]; onClose: () => void }
+type Props = {
+  folder: FolderView
+  presets: PresetInfo[]
+  /** Reloads the preset list after a change (import, save, delete). */
+  onPresetsChanged: () => Promise<PresetInfo[]>
+  onClose: () => void
+}
 
 type RunningJob = { id: string; total: number; done: number }
 
@@ -19,7 +33,15 @@ type Dialog =
   | { kind: 'preset-changed'; result: Extract<JobStartResult, { kind: 'preset-changed' }> }
   | { kind: 'output-taken'; outputName: string }
 
-export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Element => {
+export const FolderScreen = ({
+  folder,
+  presets,
+  onPresetsChanged,
+  onClose
+}: Props): React.JSX.Element => {
+  // The folder is watched: the list follows photos added or removed on disk.
+  const [photos, setPhotos] = useState(folder.photos)
+  const photosRef = useRef(photos)
   const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
@@ -28,19 +50,26 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [editing, setEditing] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
   const jobId = useRef<string | null>(null)
   // A run with nothing to do can finish before `job:start` answers.
   const earlyDone = useRef(new Map<string, JobSummary>())
 
-  const preset = presets.find((p) => p.id === presetId)
+  // The list may arrive after the screen: fall back to the first preset.
+  const preset = presets.find((p) => p.id === presetId) ?? presets[0]
   const busy = starting || job !== null || folder.running
 
   useEffect(() => {
+    if (editing) return
     document.title = `${folder.name} · Lume`
+  }, [folder.name, editing])
+
+  useEffect(() => {
     heading.current?.focus()
-  }, [folder.name])
+  }, [])
 
   const finish = useCallback((done: JobSummary) => {
     const focusWasLost = document.activeElement === document.body || document.activeElement === null
@@ -51,6 +80,18 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     // The cancel button is gone: keep the focus on the page.
     if (focusWasLost || document.activeElement?.id === 'cancel-job') applyButton.current?.focus()
   }, [])
+
+  useEffect(() => {
+    return window.lume.on('folder:changed', (view) => {
+      if (view.path !== folder.path) return
+      const before = photosRef.current
+      photosRef.current = view.photos
+      setPhotos(view.photos)
+      setSelection((selected) => mergeSelection(before, selected, view.photos))
+      const change = describeFolderChange(before, view.photos)
+      if (change) setStatus(change)
+    })
+  }, [folder.path])
 
   useEffect(() => {
     const offProgress = window.lume.on('job:progress', (progress) => {
@@ -71,7 +112,7 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     if (busy) return
     setDialog(null)
     setError('')
-    const include = selectedInOrder(folder.photos, selection)
+    const include = selectedInOrder(photos, selection)
     if (include.length === 0) {
       setError('Selecione ao menos uma foto.')
       return
@@ -80,7 +121,13 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     setSummary(null)
     setStatus('Preparando…')
     try {
-      const result = await call('job:start', { folder: folder.path, presetId, include, ...extra })
+      if (!preset) return
+      const result = await call('job:start', {
+        folder: folder.path,
+        presetId: preset.id,
+        include,
+        ...extra
+      })
       if (result.kind === 'started') {
         jobId.current = result.jobId
         setJob({ id: result.jobId, total: result.total, done: 0 })
@@ -126,9 +173,55 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     }
   }
 
+  const importCube = async (): Promise<void> => {
+    setError('')
+    try {
+      const imported = await call('presets:import-cube')
+      if (!imported) return
+      await onPresetsChanged()
+      setPresetId(imported.id)
+      setStatus(`LUT importada como “${imported.name}”.`)
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const closeEditor = (message?: string): void => {
+    setEditing(false)
+    if (message) setStatus(message)
+  }
+
+  // Back from the editor: the focus returns to the button that opened it.
+  const wasEditing = useRef(false)
+  useEffect(() => {
+    if (wasEditing.current && !editing) editButton.current?.focus()
+    wasEditing.current = editing
+  }, [editing])
+
   const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
-  const edited = selectedEdited(folder.photos, selection)
+  const edited = selectedEdited(photos, selection)
+
+  if (editing && preset) {
+    return (
+      <PresetEditor
+        preset={preset}
+        photos={photos}
+        initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
+        onClose={() => closeEditor()}
+        onSaved={async (saved) => {
+          await onPresetsChanged()
+          setPresetId(saved.id)
+          closeEditor(`Preset “${saved.name}” salvo (versão ${saved.version}).`)
+        }}
+        onDeleted={async () => {
+          const list = await onPresetsChanged()
+          setPresetId(list[0]?.id ?? '')
+          closeEditor('Preset excluído.')
+        }}
+      />
+    )
+  }
 
   return (
     <div className="flex h-screen flex-col">
@@ -145,7 +238,7 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
           >
             {folder.name}
           </h1>
-          <p className="text-ink-300 text-sm">{countLabel(folder.photos.length, selection.size)}</p>
+          <p className="text-ink-300 text-sm">{countLabel(photos.length, selection.size)}</p>
         </div>
       </header>
 
@@ -154,18 +247,37 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
           <label className="flex flex-col gap-1 text-sm font-medium">
             Preset
             <select
-              value={presetId}
+              value={preset?.id ?? ''}
               onChange={(event) => setPresetId(event.target.value)}
               className="bg-ink-900 border-ink-500 rounded-lg border px-3 py-2"
             >
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              <optgroup label="Do app">
+                {presets
+                  .filter((p) => p.builtIn)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+              </optgroup>
+              {presets.some((p) => !p.builtIn) && (
+                <optgroup label="Meus presets">
+                  {presets
+                    .filter((p) => !p.builtIn)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
           </label>
-          <Button onClick={() => setSelection(new Set(folder.photos.map((p) => p.name)))}>
+          <Button ref={editButton} onClick={() => preset && setEditing(true)}>
+            Editar preset
+          </Button>
+          <Button onClick={importCube}>Importar .cube</Button>
+          <Button onClick={() => setSelection(new Set(photos.map((p) => p.name)))}>
             Marcar todas
           </Button>
           <Button onClick={() => setSelection(new Set())}>Desmarcar todas</Button>
@@ -227,18 +339,13 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
         )}
       </section>
 
-      {folder.photos.length === 0 ? (
+      {photos.length === 0 ? (
         <p className="text-ink-300 px-6">
           Nenhuma foto nesta pasta. O Lume lê JPEG, PNG, WebP e AVIF que estejam direto na pasta
           (não nas subpastas).
         </p>
       ) : (
-        <Gallery
-          photos={folder.photos}
-          selection={selection}
-          onToggle={onToggle}
-          onCompare={onCompare}
-        />
+        <Gallery photos={photos} selection={selection} onToggle={onToggle} onCompare={onCompare} />
       )}
 
       {dialog?.kind === 'compare' && preset && (

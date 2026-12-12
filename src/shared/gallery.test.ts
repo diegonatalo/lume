@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { analyzeGallery, compareNames, type ScannedPhoto } from './gallery'
 
-const photo = (name: string, hash: string, lumeMark: string | null = null): ScannedPhoto => ({
+const photo = (
+  name: string,
+  hash: string,
+  lumeMark: string | null = null,
+  dhash: string | null = null
+): ScannedPhoto => ({
   name,
   size: 1,
   hash: hash.repeat(64),
-  lumeMark
+  lumeMark,
+  dhash
 })
 
 describe('analyzeGallery', () => {
@@ -22,6 +28,23 @@ describe('analyzeGallery', () => {
     const [edited] = analyzeGallery([photo('a.jpg', '1', 'lume:dark-aesthetic@v1')])
     expect(edited.includedByDefault).toBe(false)
     expect(edited.duplicateOf).toBeNull()
+  })
+
+  it('groups similar photos without leaving any out, and ignores exact duplicates', () => {
+    const result = analyzeGallery([
+      photo('a.jpg', '1', null, '0000000000000000'),
+      photo('b.jpg', '2', null, 'ffffffffffffffff'),
+      photo('c.jpg', '3', null, '0000000000000003'),
+      photo('d.jpg', '1', null, '0000000000000000'),
+      photo('e.jpg', '4', null, null)
+    ])
+    expect(result.map((p) => [p.name, p.similarGroup, p.includedByDefault])).toEqual([
+      ['a.jpg', 1, true],
+      ['b.jpg', null, true],
+      ['c.jpg', 1, true],
+      ['d.jpg', null, false],
+      ['e.jpg', null, true]
+    ])
   })
 })
 

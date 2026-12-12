@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { expectNoA11yViolations } from './axe'
@@ -23,6 +23,12 @@ test('applies the preset, then a second run redoes nothing', async ({ app, page,
   await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
   await expect(card(page, 'already-edited.jpg').getByText('Já editada')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Incluir already-edited.jpg' })).not.toBeChecked()
+
+  // Similar photos are pointed out but stay selected.
+  await expect(card(page, 'scene.jpg').getByText('Parecida, grupo 1')).toBeVisible()
+  await expect(card(page, 'scene.png').getByText('Parecida, grupo 1')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir scene.png' })).toBeChecked()
+  await expect(card(page, 'outra.png').getByText(/Parecida/)).toHaveCount(0)
   await expectNoA11yViolations(page)
 
   // The duplicate can be included: it is copied, not edited again.
@@ -128,4 +134,34 @@ test('remembers the folder in the recent list', async ({ app, page, photoDir, us
     .click()
   await expect(next.getByRole('heading', { level: 1, name: folderName })).toBeVisible()
   await again.close()
+})
+
+test('follows photos added and removed while the folder is open', async ({
+  app,
+  page,
+  photoDir
+}) => {
+  await stubFolderDialog(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+  // The person leaves tones.webp out; that choice survives the refresh.
+  await page.getByRole('checkbox', { name: 'Incluir tones.webp' }).uncheck()
+
+  copyFileSync(
+    join(__dirname, '../src/main/fixtures/sources/noise.png'),
+    join(photoDir, 'nova.png')
+  )
+  rmSync(join(photoDir, 'gradient.png'))
+  writeFileSync(join(photoDir, 'notas.txt'), 'não é foto')
+
+  await expect(page.getByRole('status').filter({ hasText: 'Pasta atualizada' })).toHaveText(
+    'Pasta atualizada: 1 foto nova e 1 removida.'
+  )
+  await expect(page.getByRole('checkbox', { name: 'Incluir nova.png' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Incluir gradient.png' })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
+  // gradient.png left, so its copy outra.png is no longer a duplicate, but it stays as it was.
+  await expect(card(page, 'outra.png').getByText(/Duplicada/)).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
+  await expect(page.getByText('6 fotos · 3 selecionadas')).toBeVisible()
 })

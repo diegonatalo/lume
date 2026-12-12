@@ -34,6 +34,9 @@ App desktop (Electron) que aplica presets de foto a uma pasta inteira, localment
 - Preset é dado: um JSON versionado em `src/shared/presets/` com os parâmetros, compilado numa LUT 3D (33³, interpolação tetraédrica). Efeitos que dependem da posição do pixel (vinheta) são aplicados depois da LUT.
 - Mudou o resultado de um preset (parâmetro ou fórmula): suba a `version` dele. O manifesto usa a versão e o hash dos parâmetros para saber o que refazer.
 - O `dark-aesthetic` reproduz o `dark.py` aprovado (skill `feed-dark`). O teste de fidelidade (`src/main/render.fidelity.test.ts`) exige diferença média por canal abaixo de 1/255 contra as referências em `src/main/fixtures/`. Nunca ajuste o teste para passar: corrija o preset.
+- O editor representa um preset em controles na ordem padrão das operações (`src/shared/presets/adjustments.ts`); todo preset do app precisa abrir no editor e salvar de volta igual (o teste confere). Preset de `.cube` guarda só o hash da LUT; o arquivo fica em `userData/presets/cubes/`.
+- A prévia em WebGL2 (`src/renderer/src/lib/preview-renderer.ts`) repete a conta da CPU: mudou a interpolação, a vinheta ou o arredondamento de um lado, mude do outro. O E2E exige diferença média abaixo de 1 nível entre a prévia e a renderização do processo principal.
+- Fotos parecidas (dHash) são só um aviso: nunca tire uma foto da seleção por ser parecida.
 - Saída sempre JPEG qualidade 97, croma 4:4:4, orientação EXIF aplicada, convertida para sRGB, sem metadados exceto a marca do Lume (`lume:<preset>@v<versão>`).
 - Gravação atômica: cada arquivo vai para `.tmp` e é renomeado no fim; o manifesto `.lume.json` também.
 - Nunca grave fora da pasta de saída nem sobrescreva um arquivo que o Lume não criou.

@@ -1,0 +1,12 @@
+{
+  "id": "clean-bright",
+  "version": 1,
+  "name": "Claro e limpo",
+  "description": "Mais luz, cores um pouco mais vivas e um toque frio, sem vinheta.",
+  "operations": [
+    { "type": "white-balance", "temperature": -0.1, "tint": 0 },
+    { "type": "exposure", "stops": 0.3 },
+    { "type": "saturation", "amount": 1.1 },
+    { "type": "contrast", "amount": 0.15 }
+  ]
+}

@@ -4,33 +4,25 @@
  */
 import { writeFile } from 'node:fs/promises'
 import { parentPort } from 'node:worker_threads'
-import type { Preset } from '../shared/presets/schema'
-import { compilePreset, renderJpeg, type CompiledPreset } from './render'
+import type { CompiledPreset } from '../shared/compile'
+import { renderJpeg } from './render'
 import { sharp } from './sharp-setup'
 
 // Parallelism comes from the workers; libvips threads inside each would compete.
 sharp.concurrency(1)
 
-export type WorkerRequest = { id: number; sourcePath: string; outputPath: string; preset: Preset }
-export type WorkerResponse = { id: number; ok: true } | { id: number; ok: false; message: string }
-
-const compiled = new Map<string, CompiledPreset>()
-
-const compiledFor = (preset: Preset): CompiledPreset => {
-  const key = `${preset.id}@${preset.version}:${JSON.stringify(preset.operations)}:${JSON.stringify(preset.vignette)}`
-  let c = compiled.get(key)
-  if (!c) {
-    c = compilePreset(preset)
-    compiled.set(key, c)
-  }
-  return c
+export type WorkerRequest = {
+  id: number
+  sourcePath: string
+  outputPath: string
+  compiled: CompiledPreset
 }
+export type WorkerResponse = { id: number; ok: true } | { id: number; ok: false; message: string }
 
 parentPort?.on('message', async (request: WorkerRequest) => {
   let response: WorkerResponse
   try {
-    const jpeg = await renderJpeg(compiledFor(request.preset), request.sourcePath)
-    await writeFile(request.outputPath, jpeg)
+    await writeFile(request.outputPath, await renderJpeg(request.compiled, request.sourcePath))
     response = { id: request.id, ok: true }
   } catch (error) {
     response = {

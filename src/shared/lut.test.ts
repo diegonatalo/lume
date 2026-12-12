@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyLut, compileLut, sampleLut } from './lut'
 import { colorTransform, type Rgb } from './presets/operations'
-import { findPreset } from './presets'
+import { findPreset, presets } from './presets'
 
 const identity = (c: Rgb): Rgb => [c[0], c[1], c[2]]
 
@@ -73,35 +73,38 @@ describe('sampleLut', () => {
   })
 })
 
-describe('dark-aesthetic LUT precision', () => {
-  it('stays within a fraction of an 8-bit level of the exact formula', () => {
-    const transform = colorTransform(findPreset('dark-aesthetic')!.operations)
-    const lut = compileLut(transform, 33)
-    // Every 8-bit level on each axis combined with random others, plus the gray axis.
-    const next = random(7)
-    const samples: number[] = []
-    for (let v = 0; v < 256; v++) {
-      samples.push(v, v, v)
-      for (let k = 0; k < 6; k++)
-        samples.push(v, Math.floor(next() * 256), Math.floor(next() * 256))
-      for (let k = 0; k < 6; k++)
-        samples.push(Math.floor(next() * 256), Math.floor(next() * 256), v)
-    }
-    const pixels = Uint8Array.from(samples)
-    const got = applyLut(lut, pixels)
-    let sum = 0
-    let max = 0
-    for (let i = 0; i < pixels.length; i += 3) {
-      const want = transform([pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255])
-      for (let k = 0; k < 3; k++) {
-        const err = Math.abs(got[i + k] - want[k]) * 255
-        sum += err
-        max = Math.max(max, err)
+describe('LUT precision of the built-in presets', () => {
+  it.each(presets.map((p) => p.id))(
+    '%s stays within a fraction of an 8-bit level of the exact formula',
+    (id) => {
+      const transform = colorTransform(findPreset(id)!.operations)
+      const lut = compileLut(transform, 33)
+      // Every 8-bit level on each axis combined with random others, plus the gray axis.
+      const next = random(7)
+      const samples: number[] = []
+      for (let v = 0; v < 256; v++) {
+        samples.push(v, v, v)
+        for (let k = 0; k < 6; k++)
+          samples.push(v, Math.floor(next() * 256), Math.floor(next() * 256))
+        for (let k = 0; k < 6; k++)
+          samples.push(Math.floor(next() * 256), Math.floor(next() * 256), v)
       }
+      const pixels = Uint8Array.from(samples)
+      const got = applyLut(lut, pixels)
+      let sum = 0
+      let max = 0
+      for (let i = 0; i < pixels.length; i += 3) {
+        const want = transform([pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255])
+        for (let k = 0; k < 3; k++) {
+          const err = Math.abs(got[i + k] - want[k]) * 255
+          sum += err
+          max = Math.max(max, err)
+        }
+      }
+      const mean = sum / pixels.length
+      // In 8-bit levels: far below the 1/255 the fidelity test allows.
+      expect(mean).toBeLessThan(0.02)
+      expect(max).toBeLessThan(0.25)
     }
-    const mean = sum / pixels.length
-    // In 8-bit levels: far below the 1/255 the fidelity test allows.
-    expect(mean).toBeLessThan(0.02)
-    expect(max).toBeLessThan(0.25)
-  })
+  )
 })

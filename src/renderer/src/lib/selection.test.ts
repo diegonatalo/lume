@@ -1,14 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import type { GalleryPhoto } from '../../../shared/gallery'
-import { defaultSelection, selectedEdited, selectedInOrder, toggle } from './selection'
+import {
+  defaultSelection,
+  describeFolderChange,
+  mergeSelection,
+  selectedEdited,
+  selectedInOrder,
+  toggle
+} from './selection'
 
 const photo = (name: string, extra: Partial<GalleryPhoto> = {}): GalleryPhoto => ({
   name,
   size: 1,
   hash: 'a'.repeat(64),
   lumeMark: null,
+  dhash: null,
   duplicateOf: null,
   includedByDefault: true,
+  similarGroup: null,
   ...extra
 })
 
@@ -34,5 +43,37 @@ describe('selection', () => {
   it('counts selected photos already edited by Lume', () => {
     expect(selectedEdited(photos, new Set(['a.jpg']))).toBe(0)
     expect(selectedEdited(photos, new Set(['a.jpg', 'c.jpg']))).toBe(1)
+  })
+})
+
+describe('mergeSelection', () => {
+  it('keeps choices, adds new photos by default and drops removed ones', () => {
+    const before = [photo('a.jpg'), photo('b.jpg'), photo('c.jpg')]
+    const after = [
+      photo('a.jpg'),
+      photo('c.jpg'),
+      photo('d.jpg'),
+      photo('e.jpg', { includedByDefault: false })
+    ]
+    // The person left a.jpg out and kept c.jpg.
+    const merged = mergeSelection(before, new Set(['b.jpg', 'c.jpg']), after)
+    expect([...merged]).toEqual(['c.jpg', 'd.jpg'])
+  })
+})
+
+describe('describeFolderChange', () => {
+  const a = photo('a.jpg')
+  const b = photo('b.jpg')
+  const c = photo('c.jpg')
+  it('counts new and removed photos', () => {
+    expect(describeFolderChange([a], [a, b])).toBe('Pasta atualizada: 1 foto nova.')
+    expect(describeFolderChange([a], [a, b, c])).toBe('Pasta atualizada: 2 fotos novas.')
+    expect(describeFolderChange([a, b], [a])).toBe('Pasta atualizada: 1 foto removida.')
+    expect(describeFolderChange([a, b, c], [a])).toBe('Pasta atualizada: 2 fotos removidas.')
+    expect(describeFolderChange([a, b], [a, c])).toBe('Pasta atualizada: 1 foto nova e 1 removida.')
+  })
+
+  it('is null when only contents changed', () => {
+    expect(describeFolderChange([a], [{ ...a, hash: 'b'.repeat(64) }])).toBeNull()
   })
 })
