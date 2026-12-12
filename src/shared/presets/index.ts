@@ -34,6 +34,7 @@ export const canonicalJson = (value: unknown): string => {
 
 /** The part of a preset that changes the result (name and description do not). */
 export const presetParams = (preset: Preset): unknown => ({
+  cube: preset.cube?.sha256,
   operations: preset.operations,
   vignette: preset.vignette
 })

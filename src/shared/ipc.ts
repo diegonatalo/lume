@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { GalleryPhoto } from './gallery'
 import type { JobProgress, JobStartResult, JobSummary } from './jobs'
+import type { CubeLut } from './cube'
 import { presetDraftSchema, presetIdSchema, type Preset } from './presets/schema'
 
 /**
@@ -49,6 +50,7 @@ export const jobRequestSchema = z.object({
 })
 
 export const presetDeleteSchema = z.object({ id: presetIdSchema })
+export const cubeDataSchema = z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/) })
 
 export const jobCancelSchema = z.object({ jobId: z.string().uuid() })
 
@@ -60,6 +62,10 @@ export const ipcContract = {
   /** Creates (no id) or updates one of the user's presets. */
   'presets:save': { input: presetDraftSchema, output: {} as PresetInfo },
   'presets:delete': { input: presetDeleteSchema, output: undefined as void },
+  /** Opens the file dialog for a .cube LUT and creates a preset from it. Null if canceled. */
+  'presets:import-cube': { input: none, output: {} as PresetInfo | null },
+  /** The LUT of an imported cube, for the live preview. */
+  'presets:cube': { input: cubeDataSchema, output: {} as CubeLut },
   /** Opens the system folder dialog and scans the chosen folder. Null if canceled. */
   'folder:pick': { input: none, output: {} as FolderView | null },
   /** Scans a folder picked before (recent list or this session). */

@@ -84,3 +84,46 @@ describe('preset store', () => {
     expect(list.find((p) => p.id === 'dark-aesthetic')?.version).toBe(1)
   })
 })
+
+describe('cube import', () => {
+  const cubeFile = (text: string): string => {
+    const path = join(dir, '..', 'look.cube')
+    writeFileSync(path, text)
+    return path
+  }
+  const identity = (title = ''): string =>
+    `${title ? `TITLE "${title}"\n` : ''}LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n`
+
+  it('creates a preset named after the title, and keeps a copy of the cube by hash', async () => {
+    const store = createPresetStore(dir)
+    const preset = await store.importCube(cubeFile(identity('Cinema')))
+    expect(preset).toMatchObject({ id: 'cinema', name: 'Cinema', version: 1, operations: [] })
+    expect(preset.cube?.file).toBe('look.cube')
+    expect(readdirSync(join(dir, 'cubes'))).toEqual([`${preset.cube?.sha256}.cube`])
+    const cube = await store.loadCube(preset.cube!.sha256)
+    expect(cube.size).toBe(2)
+  })
+
+  it('names the preset after the file when the cube has no title', async () => {
+    const preset = await createPresetStore(dir).importCube(cubeFile(identity()))
+    expect(preset.name).toBe('look')
+  })
+
+  it('rejects invalid cubes with the reason', async () => {
+    await expect(
+      createPresetStore(dir).importCube(cubeFile('LUT_3D_SIZE 2\n0 0 0\n'))
+    ).rejects.toMatchObject({
+      code: 'invalid-cube',
+      message: expect.stringContaining('esperava 8')
+    })
+  })
+
+  it('refuses a stored cube that was changed on disk', async () => {
+    const store = createPresetStore(dir)
+    const preset = await store.importCube(cubeFile(identity('X')))
+    writeFileSync(join(dir, 'cubes', `${preset.cube!.sha256}.cube`), identity('Y'))
+    await expect(store.loadCube(preset.cube!.sha256)).rejects.toMatchObject({
+      code: 'invalid-cube'
+    })
+  })
+})

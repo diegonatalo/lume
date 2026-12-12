@@ -1,9 +1,10 @@
-import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { CubeError, parseCube, type CubeLut } from '../shared/cube'
 import { builtInPresets, canonicalJson, presetParams } from '../shared/presets'
 import { presetSchema, type Preset, type PresetDraft } from '../shared/presets/schema'
 import { slugify, uniqueId } from '../shared/presets/slug'
-import { writeFileAtomic } from './files'
+import { sha256, writeFileAtomic } from './files'
 import { AppError } from './ipc'
 
 export type StoredPreset = Preset & { builtIn: boolean }
@@ -19,7 +20,12 @@ export type PresetStore = {
    */
   save: (draft: PresetDraft) => Promise<StoredPreset>
   remove: (id: string) => Promise<void>
+  /** Validates a `.cube` file, keeps a copy and creates a preset that uses it. */
+  importCube: (path: string) => Promise<StoredPreset>
+  loadCube: (sha256: string) => Promise<CubeLut>
 }
+
+const MAX_CUBE_BYTES = 64 * 1024 * 1024
 
 /** The user's presets, one JSON file each in `<userData>/presets`. Invalid files are skipped. */
 export const createPresetStore = (dir: string): PresetStore => {
@@ -92,5 +98,40 @@ export const createPresetStore = (dir: string): PresetStore => {
     await rm(join(dir, `${id}.json`), { force: true })
   }
 
-  return { list, find, save, remove }
+  const cubesDir = join(dir, 'cubes')
+  const cubePath = (hash: string): string => join(cubesDir, `${hash}.cube`)
+
+  const importCube = async (path: string): Promise<StoredPreset> => {
+    if ((await stat(path)).size > MAX_CUBE_BYTES) {
+      throw new AppError('invalid-cube', 'Arquivo grande demais para uma LUT .cube.')
+    }
+    const text = await readFile(path, 'utf8')
+    let cube: CubeLut
+    try {
+      cube = parseCube(text)
+    } catch (error) {
+      if (error instanceof CubeError) throw new AppError('invalid-cube', error.message)
+      throw error
+    }
+    const hash = sha256(text)
+    await mkdir(cubesDir, { recursive: true })
+    await writeFileAtomic(cubePath(hash), text)
+    const file = basename(path)
+    const name =
+      (cube.title ?? basename(file, extname(file))).trim().slice(0, 60) || 'LUT importada'
+    return save({
+      name,
+      description: `LUT importada de ${file}.`.slice(0, 200),
+      cube: { file, sha256: hash },
+      operations: []
+    })
+  }
+
+  const loadCube = async (hash: string): Promise<CubeLut> => {
+    const text = await readFile(cubePath(hash), 'utf8')
+    if (sha256(text) !== hash) throw new AppError('invalid-cube', 'O arquivo da LUT foi alterado.')
+    return parseCube(text)
+  }
+
+  return { list, find, save, remove, importCube, loadCube }
 }

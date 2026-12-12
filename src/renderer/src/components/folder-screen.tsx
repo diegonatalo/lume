@@ -10,7 +10,13 @@ import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
 import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
 
-type Props = { folder: FolderView; presets: PresetInfo[]; onClose: () => void }
+type Props = {
+  folder: FolderView
+  presets: PresetInfo[]
+  /** Reloads the preset list after a change (import, save, delete). */
+  onPresetsChanged: () => Promise<PresetInfo[]>
+  onClose: () => void
+}
 
 type RunningJob = { id: string; total: number; done: number }
 
@@ -19,7 +25,12 @@ type Dialog =
   | { kind: 'preset-changed'; result: Extract<JobStartResult, { kind: 'preset-changed' }> }
   | { kind: 'output-taken'; outputName: string }
 
-export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Element => {
+export const FolderScreen = ({
+  folder,
+  presets,
+  onPresetsChanged,
+  onClose
+}: Props): React.JSX.Element => {
   const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
@@ -34,7 +45,8 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
   // A run with nothing to do can finish before `job:start` answers.
   const earlyDone = useRef(new Map<string, JobSummary>())
 
-  const preset = presets.find((p) => p.id === presetId)
+  // The list may arrive after the screen: fall back to the first preset.
+  const preset = presets.find((p) => p.id === presetId) ?? presets[0]
   const busy = starting || job !== null || folder.running
 
   useEffect(() => {
@@ -80,7 +92,13 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     setSummary(null)
     setStatus('Preparando…')
     try {
-      const result = await call('job:start', { folder: folder.path, presetId, include, ...extra })
+      if (!preset) return
+      const result = await call('job:start', {
+        folder: folder.path,
+        presetId: preset.id,
+        include,
+        ...extra
+      })
       if (result.kind === 'started') {
         jobId.current = result.jobId
         setJob({ id: result.jobId, total: result.total, done: 0 })
@@ -126,6 +144,19 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
     }
   }
 
+  const importCube = async (): Promise<void> => {
+    setError('')
+    try {
+      const imported = await call('presets:import-cube')
+      if (!imported) return
+      await onPresetsChanged()
+      setPresetId(imported.id)
+      setStatus(`LUT importada como “${imported.name}”.`)
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
   const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
   const edited = selectedEdited(folder.photos, selection)
@@ -154,17 +185,33 @@ export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Ele
           <label className="flex flex-col gap-1 text-sm font-medium">
             Preset
             <select
-              value={presetId}
+              value={preset?.id ?? ''}
               onChange={(event) => setPresetId(event.target.value)}
               className="bg-ink-900 border-ink-500 rounded-lg border px-3 py-2"
             >
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              <optgroup label="Do app">
+                {presets
+                  .filter((p) => p.builtIn)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+              </optgroup>
+              {presets.some((p) => !p.builtIn) && (
+                <optgroup label="Meus presets">
+                  {presets
+                    .filter((p) => !p.builtIn)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </optgroup>
+              )}
             </select>
           </label>
+          <Button onClick={importCube}>Importar .cube</Button>
           <Button onClick={() => setSelection(new Set(folder.photos.map((p) => p.name)))}>
             Marcar todas
           </Button>

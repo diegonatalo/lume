@@ -74,3 +74,6 @@ export const test = base.extend<Fixtures>({
 })
 
 export { expect } from '@playwright/test'
+
+/** Stubs the dialog to return `file` (used for the .cube import). */
+export const stubFileDialog = stubFolderDialog

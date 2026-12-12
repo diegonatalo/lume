@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { Preset } from '../shared/presets/schema'
 import { writeFileAtomic } from './files'
 import { paramsHashOf } from './jobs'
-import { applyPreset, compilePreset, decodeRgb, encodeJpeg, type CompiledPreset } from './render'
+import { applyPreset, decodeRgb, encodeJpeg, type CompiledPreset } from './render'
 import { sharp } from './sharp-setup'
 
 export const THUMB_SIZE = 360
@@ -20,8 +20,10 @@ export type PreviewCache = {
   after: (hash: string, sourcePath: string, preset: Preset) => Promise<Buffer>
 }
 
-export const createPreviewCache = (cacheDir: string): PreviewCache => {
-  const compiled = new Map<string, CompiledPreset>()
+export const createPreviewCache = (
+  cacheDir: string,
+  compile: (preset: Preset) => Promise<CompiledPreset>
+): PreviewCache => {
   const inFlight = new Map<string, Promise<Buffer>>()
 
   const cached = (file: string, make: () => Promise<Buffer>): Promise<Buffer> => {
@@ -63,11 +65,7 @@ export const createPreviewCache = (cacheDir: string): PreviewCache => {
     return cached(
       join(cacheDir, `${hash}-${preset.id}-${paramsHash.slice(0, 16)}.jpg`),
       async () => {
-        let c = compiled.get(paramsHash)
-        if (!c) {
-          c = compilePreset(preset)
-          compiled.set(paramsHash, c)
-        }
+        const c = await compile(preset)
         const image = await decodeRgb(sourcePath, PREVIEW_SIZE)
         return encodeJpeg(applyPreset(c, image), image.width, image.height)
       }

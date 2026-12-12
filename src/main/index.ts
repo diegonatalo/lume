@@ -9,6 +9,7 @@ import { validateFolderName } from '../shared/naming'
 import { createFolderAccess, folderName } from './folders'
 import { AppError, registerIpcHandlers, sendEvent } from './ipc'
 import { createJobManager } from './jobs'
+import { createPresetCompiler } from './preset-compiler'
 import { createPresetStore } from './preset-store'
 import { createPreviewCache } from './previews'
 import { registerImageProtocol, registerSchemePrivileges } from './protocol'
@@ -57,11 +58,13 @@ void app.whenReady().then(() => {
   const settings = createSettingsStore(userData)
   const access = createFolderAccess(settings)
   const scanner = createScanner()
-  const previews = createPreviewCache(join(userData, 'cache'))
   const presetStore = createPresetStore(join(userData, 'presets'))
+  const compile = createPresetCompiler(presetStore.loadCube)
+  const previews = createPreviewCache(join(userData, 'cache'), compile)
   const jobs = createJobManager({
     scanner,
     resolvePreset: presetStore.find,
+    compile,
     createExecutor: () => createWorkerExecutor(workerPath)
   })
 
@@ -84,6 +87,21 @@ void app.whenReady().then(() => {
     'presets:list': presetStore.list,
     'presets:save': presetStore.save,
     'presets:delete': ({ id }) => presetStore.remove(id),
+    'presets:import-cube': async (_input, event) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const options: Electron.OpenDialogOptions = {
+        title: 'Importar LUT .cube',
+        properties: ['openFile'],
+        filters: [{ name: 'LUT 3D', extensions: ['cube'] }]
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options)
+      const chosen = result.filePaths[0]
+      if (result.canceled || !chosen) return null
+      return presetStore.importCube(chosen)
+    },
+    'presets:cube': ({ sha256 }) => presetStore.loadCube(sha256),
     'folder:pick': async (_input, event) => {
       const window = BrowserWindow.fromWebContents(event.sender)
       const options: Electron.OpenDialogOptions = {

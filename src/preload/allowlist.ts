@@ -7,6 +7,8 @@ export const allowedChannels: readonly IpcChannel[] = [
   'presets:list',
   'presets:save',
   'presets:delete',
+  'presets:import-cube',
+  'presets:cube',
   'folder:pick',
   'folder:open',
   'folder:recent',
