@@ -46,3 +46,47 @@ jobs:
           name: playwright-${{ matrix.os }}
           path: test-results
           retention-days: 7
+
+  package:
+    name: Instalador (${{ matrix.os }})
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            build: build:win
+            artifacts: dist/*.exe
+          - os: ubuntu-latest
+            build: build:linux
+            artifacts: |
+              dist/*.AppImage
+              dist/*.deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm ${{ matrix.build }}
+      # The E2E suite again, now against the packaged app: sharp unpacked from
+      # the asar, the workers, and the folder passed by "Abrir no Lume".
+      - if: runner.os == 'Windows'
+        run: pnpm test:e2e
+        env:
+          LUME_PACKAGED_EXE: ${{ github.workspace }}\dist\win-unpacked\lume.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lume-${{ runner.os }}
+          path: ${{ matrix.artifacts }}
+          if-no-files-found: error
+          retention-days: 14
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-packaged-${{ matrix.os }}
+          path: test-results
+          retention-days: 7

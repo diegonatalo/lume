@@ -13,10 +13,12 @@ src/
     protocol.ts miniaturas e prévias por lume://
     preset-store.ts presets do usuário e LUTs importadas
     watcher.ts  observa a pasta aberta
+    launch.ts   pasta recebida na linha de comando
     fixtures/   fotos sintéticas e as referências do dark.py
   preload/      ponte mínima window.lume
   renderer/     interface em React e Tailwind (editor e prévia em WebGL2)
 e2e/            testes de ponta a ponta (Playwright com Electron)
-scripts/        geração das fotos sintéticas
+scripts/        fotos sintéticas, ícones e leitura do menu de contexto
+build/          ícone (SVG), instalador NSIS e menu de contexto
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```

@@ -35,7 +35,7 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 
 ## Funcionalidades
 
-- **Pasta aberta e observada.** Pelo diálogo ou pelas recentes; JPEG, PNG, WebP e AVIF do nível de cima. Fotos que entram ou saem aparecem na hora.
+- **Pasta aberta e observada.** Pelo diálogo, pelas recentes ou por “Abrir no Lume” no Explorer. Fotos que entram ou saem da pasta aparecem na hora.
 - **Galeria.** Virtualizada, com miniaturas em cache pelo hash do conteúdo e antes e depois lado a lado, para pastas com centenas de fotos.
 - **Duplicatas e parecidas.** Cópias idênticas são editadas uma vez só; fotos quase iguais (dHash) ganham o selo “Parecida”, sem sair da seleção.
 - **Editor com prévia ao vivo.** Quinze controles de cor, luz, sombras, desbotado e vinheta, com a prévia em WebGL2 (ou na CPU) a cada mudança.
@@ -49,13 +49,14 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 
 | Etapa | O que acontece |
 |---|---|
-| **Abrir a pasta** | O processo principal lista as fotos do nível de cima, calcula o SHA-256 de cada uma procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). A pasta continua observada enquanto está aberta. |
+| **Abrir a pasta** | O processo principal lista as fotos do nível de cima, calcula o SHA-256 de cada uma, procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). A pasta continua observada enquanto está aberta. |
 | **Preset** | Um JSON versionado com as operações de cor, a vinheta e, se veio de um `.cube`, a LUT importada. Tudo vira uma LUT 3D de 33³ (ou maior, se o `.cube` for maior); a vinheta é aplicada depois, pela posição do pixel. |
 | **Prévia** | O editor compila a LUT na interface a cada mudança e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento da CPU. |
 | **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. |
 | **Editar** | Um worker por núcleo (menos um) decodifica com o sharp (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
 | **Gravar** | O processo principal renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. |
 | **Segurança** | Renderer em sandbox e sem Node; o IPC só aceita os canais do contrato, com entrada validada; caminhos só valem em pastas que a pessoa escolheu; imagens chegam por `lume://<tipo>/<hash>`. |
+| **Instalar** | O instalador NSIS é por usuário e grava em `HKCU\Software\Classes` o verbo **Abrir no Lume** para pastas. Uma segunda execução entrega a pasta à janela já aberta (uma instância por perfil). |
 
 ## Rodando localmente
 
@@ -83,8 +84,15 @@ pnpm dev        # abre o app com recarga automática
 | `pnpm test:e2e` | Compila e roda os testes de ponta a ponta (Playwright) |
 | `pnpm postinstall` | Baixa o binário do Electron (roda sozinho no `pnpm install`) |
 | `pnpm build:unpack` | Gera o app empacotado numa pasta, sem instalador |
-| `pnpm build:win` | Gera o instalador do Windows |
-| `pnpm build:linux` | Gera o AppImage e o `.deb` |
+| `pnpm build:win` | Gera o instalador do Windows em `dist/` |
+| `pnpm build:linux` | Gera o AppImage e o `.deb` em `dist/` |
+| `pnpm icons` | Gera os ícones a partir de `build/icon.svg` |
+
+### Instalar
+
+O instalador do Windows (`lume-<versão>-setup.exe`) instala só para o seu usuário, sem pedir permissão de administrador, e põe **Abrir no Lume** no menu de contexto das pastas do Explorer (no Windows 11, em "Mostrar mais opções"). Também dá para abrir uma pasta pela linha de comando: `lume <pasta>`. O app ainda não é assinado, então o Windows SmartScreen pode avisar na primeira execução.
+
+No Linux, o AppImage roda direto e o `.deb` registra o Lume para abrir pastas ("Abrir com").
 
 ### Testes
 
@@ -97,16 +105,21 @@ Usa [Vitest](https://vitest.dev). Os testes cobrem:
 - **Fidelidade:** o `dark-aesthetic` contra referências geradas uma vez pelo script aprovado (`dark.py`) a partir de fotos sintéticas (gradiente de cores, ruído, PNG com transparência, tons de cinza, WebP e um JPEG com orientação EXIF). A diferença média por canal precisa ficar abaixo de 1/255.
 - **LUT e vinheta:** ordem dos nós, interpolação tetraédrica (exata em transformações lineares, nos seis tetraedros), precisão da LUT 33³ contra a fórmula e a vinheta nos cantos e em imagens largas.
 - **Planejamento:** pular o que já está pronto, refazer a original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
-- **Processo principal:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, URLs do protocolo `lume://` e a validação do IPC.
+- **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
+- **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
+- **Processo principal:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, URLs do protocolo `lume://` e a validação do IPC.
+- **Instalador:** as chaves do menu de contexto em `build/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.
 
-Os testes de ponta a ponta (Playwright, em `e2e/`) abrem o app compilado com um perfil descartável numa pasta de fixtures (com uma duplicata, uma colisão de nome e uma foto já editada): aplicam o preset, aplicam de novo e conferem que nada foi refeito, abrem o antes e depois, pedem outro nome quando a pasta já existe, lembram a pasta recente e passam o [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA) em cada tela.
+Os testes de ponta a ponta (Playwright, em `e2e/`) abrem o app compilado com um perfil descartável numa pasta de fixtures (com uma duplicata, uma colisão de nome e uma foto já editada): aplicam o preset, aplicam de novo e conferem que nada foi refeito, abrem o antes e depois, pedem outro nome quando a pasta já existe, lembram a pasta recente, editam e salvam presets (com a prévia em WebGL2 comparada à foto gravada), importam um `.cube`, acompanham fotos que entram e saem da pasta, abrem a pasta recebida na linha de comando (inclusive o comando exato do menu de contexto) e passam o [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA) em cada tela.
 
 ```bash
 pnpm exec playwright install   # só na primeira vez
 pnpm test:e2e
 ```
+
+Com `LUME_PACKAGED_EXE` apontando para o executável empacotado (`dist/win-unpacked/lume.exe`), a mesma suíte roda contra o app empacotado; o CI faz isso no Windows depois de gerar o instalador.
 
 ## Estrutura
 
@@ -128,11 +141,13 @@ src/
     protocol.ts miniaturas e prévias por lume://
     preset-store.ts presets do usuário e LUTs importadas
     watcher.ts  observa a pasta aberta
+    launch.ts   pasta recebida na linha de comando
     fixtures/   fotos sintéticas e as referências do dark.py
   preload/      ponte mínima window.lume
   renderer/     interface em React e Tailwind (editor e prévia em WebGL2)
 e2e/            testes de ponta a ponta (Playwright com Electron)
-scripts/        geração das fotos sintéticas
+scripts/        fotos sintéticas, ícones e leitura do menu de contexto
+build/          ícone (SVG), instalador NSIS e menu de contexto
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```
 
@@ -140,7 +155,9 @@ docs/readme/    textos deste README (gerado pelo readme-kit)
 
 ## Próximos passos
 
-- [ ] Fase 3: instalador com o electron-builder e "Abrir no Lume" no menu de contexto do Explorer.
+- [ ] Assinar o instalador do Windows, para o SmartScreen não avisar.
+- [ ] Publicar os instaladores nas Releases a cada versão (hoje ficam como artefato do CI).
+- [ ] "Abrir no Lume" no menu de contexto novo do Windows 11, sem passar por "Mostrar mais opções".
 - [ ] Prévia do editor em tela cheia, com zoom em 100%.
 
 ## Créditos e licença

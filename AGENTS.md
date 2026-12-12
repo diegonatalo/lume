@@ -64,6 +64,13 @@ App desktop (Electron) que aplica presets de foto a uma pasta inteira, localment
 - Estado nunca só pela cor (selos com texto); contraste de 4,5:1 no texto e 3:1 no resto.
 - Animações respeitam `prefers-reduced-motion`.
 
+## Instalador
+
+- O electron-builder gera o instalador NSIS por usuário (`electron-builder.yml`). O menu de contexto mora em `build/installer.nsh`: o que o `customInstall` grava, o `customUnInstall` apaga (o teste confere).
+- O app aceita uma pasta (ou foto) como argumento e roda uma instância por perfil; uma segunda execução entrega a pasta à janela aberta.
+- Ícones: edite `build/icon.svg` e rode `pnpm icons`.
+- Mudou algo no empacotamento: rode `pnpm build:unpack` e o E2E com `LUME_PACKAGED_EXE=dist/win-unpacked/lume.exe`.
+
 ## README
 
 - Gerado pelo readme-kit: nunca edite `README.md` nem `docs/assets/` à mão. Altere `docs/readme/` e rode `python <readme-kit>/build.py build .` e depois `check .`.

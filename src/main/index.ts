@@ -9,6 +9,7 @@ import { validateFolderName } from '../shared/naming'
 import { createFolderAccess, folderName } from './folders'
 import { AppError, registerIpcHandlers, sendEvent } from './ipc'
 import { createFolderWatcher, type FolderWatcher } from './watcher'
+import { folderForLaunch, pathFromArgv } from './launch'
 import { createJobManager } from './jobs'
 import { createPresetCompiler } from './preset-compiler'
 import { createPresetStore } from './preset-store'
@@ -23,6 +24,15 @@ import { createWorkerExecutor } from './worker-pool'
 if (process.env['LUME_USER_DATA_DIR']) app.setPath('userData', process.env['LUME_USER_DATA_DIR'])
 
 registerSchemePrivileges()
+
+// One app at a time: a second launch ("Abrir no Lume" on another folder) hands
+// its folder to the window already open. The lock is per profile (userData).
+const isFirstInstance = app.requestSingleInstanceLock()
+if (!isFirstInstance) app.quit()
+
+const runningThroughElectron = process.defaultApp === true
+// Folder from the command line, waiting for the window to ask for it.
+let pendingLaunch = pathFromArgv(process.argv, runningThroughElectron, process.cwd())
 
 const createWindow = (): BrowserWindow => {
   const window = new BrowserWindow({
@@ -51,6 +61,7 @@ const createWindow = (): BrowserWindow => {
 }
 
 void app.whenReady().then(() => {
+  if (!isFirstInstance) return
   electronApp.setAppUserModelId('dev.diegonatalo.lume')
   hardenSession()
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
@@ -148,6 +159,16 @@ void app.whenReady().then(() => {
     },
     'folder:open': async ({ path }, event) =>
       openFolder(await access.authorize(path), event.sender),
+    'folder:launch': async (_input, event) => {
+      const path = pendingLaunch
+      pendingLaunch = null
+      if (path === null) return null
+      const folder = await folderForLaunch(path)
+      if (folder === null) {
+        throw new AppError('launch-not-folder', `“${path}” não é uma pasta nem uma foto.`)
+      }
+      return openFolder(access.allow(folder), event.sender)
+    },
     'folder:close': async (_input, event) => watchers.get(event.sender.id)?.stop(),
     'folder:recent': recent,
     'folder:forget': async ({ path }) => {
@@ -176,6 +197,17 @@ void app.whenReady().then(() => {
   })
 
   createWindow()
+
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.focus()
+    const path = pathFromArgv(argv, runningThroughElectron, workingDirectory)
+    if (path === null) return
+    pendingLaunch = path
+    sendEvent(window.webContents, 'folder:launch-requested', { path })
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

@@ -3,9 +3,13 @@ import type { FolderView, RecentFolder } from '../../../shared/ipc'
 import { call, messageOf } from '../lib/api'
 import { Button } from './button'
 
-type Props = { onOpen: (folder: FolderView) => void }
+type Props = {
+  onOpen: (folder: FolderView) => void
+  /** Why the folder the app was launched with could not be opened. */
+  launchError?: string
+}
 
-export const StartScreen = ({ onOpen }: Props): React.JSX.Element => {
+export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Element => {
   const [recent, setRecent] = useState<RecentFolder[]>([])
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
@@ -66,7 +70,7 @@ export const StartScreen = ({ onOpen }: Props): React.JSX.Element => {
           </p>
         </div>
         <p role="alert" className="mt-3 text-sm text-red-300">
-          {error}
+          {error || launchError}
         </p>
       </div>
 

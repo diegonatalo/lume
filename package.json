@@ -18,9 +18,10 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "postinstall": "install-electron",
-    "build:unpack": "pnpm build && electron-builder --dir",
-    "build:win": "pnpm build && electron-builder --win",
-    "build:linux": "pnpm build && electron-builder --linux"
+    "build:unpack": "pnpm build && electron-builder --dir --publish never",
+    "build:win": "pnpm build && electron-builder --win --publish never",
+    "build:linux": "pnpm build && electron-builder --linux --publish never",
+    "icons": "node scripts/make-icons.mts"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

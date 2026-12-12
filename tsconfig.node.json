@@ -8,12 +8,13 @@
     "src/preload/**/*",
     "src/shared/**/*",
     "e2e/**/*",
-    
     "scripts/**/*.mts"
   ],
 
   "compilerOptions": {
     "composite": true,
+    // Node runs the scripts directly, so their imports keep the .mts extension.
+    "allowImportingTsExtensions": true,
     "types": ["electron-vite/node", "node"]
   }
 }

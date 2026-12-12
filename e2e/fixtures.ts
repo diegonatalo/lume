@@ -18,11 +18,36 @@ type Fixtures = {
   page: Page
 }
 
-export const launchApp = (userDataDir: string): Promise<ElectronApplication> =>
-  electron.launch({
-    args: [resolve(__dirname, '../out/main/index.js')],
-    env: { ...process.env, LUME_USER_DATA_DIR: userDataDir, NODE_ENV: 'production' }
+/**
+ * Set to the packaged executable (e.g. dist/win-unpacked/lume.exe) to run
+ * the suite against the packaged app instead of `out/` through electron.
+ */
+export const packagedExe = process.env['LUME_PACKAGED_EXE']
+
+/** How to start the app: the packaged executable, or electron with the compiled script. */
+export const appCommand = (args: string[] = []): { executable?: string; args: string[] } =>
+  packagedExe
+    ? { executable: packagedExe, args }
+    : { args: [resolve(__dirname, '../out/main/index.js'), ...args] }
+
+export const appEnv = (userDataDir: string): Record<string, string> => ({
+  ...(process.env as Record<string, string>),
+  LUME_USER_DATA_DIR: userDataDir,
+  NODE_ENV: 'production'
+})
+
+/** `args` go to the app, as if typed after `lume` (a folder to open, for example). */
+export const launchApp = (
+  userDataDir: string,
+  args: string[] = []
+): Promise<ElectronApplication> => {
+  const command = appCommand(args)
+  return electron.launch({
+    ...(command.executable ? { executablePath: command.executable } : {}),
+    args: command.args,
+    env: appEnv(userDataDir)
   })
+}
 
 /** The system folder dialog cannot be driven, so the main process gets a stub that returns `dir`. */
 export const stubFolderDialog = (app: ElectronApplication, dir: string): Promise<void> =>
