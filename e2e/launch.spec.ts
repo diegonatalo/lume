@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { commandArguments, parseContextMenu } from '../scripts/context-menu.mts'
 import { appCommand, appEnv, expect, launchApp, test } from './fixtures'
 
 const folderName = (dir: string): string => dir.split(/[\\/]/).at(-1)!
@@ -78,5 +79,25 @@ test('a second launch hands its folder to the open window', async ({
   } finally {
     await app.close()
     rmSync(second, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('runs the commands the installer registers for "Abrir no Lume"', async ({
+  userDataDir,
+  photoDir
+}) => {
+  const nsh = readFileSync(resolve(__dirname, '../build/installer.nsh'), 'utf8')
+  const { install } = parseContextMenu(nsh)
+  expect(install).toHaveLength(2)
+  for (const entry of install) {
+    const app = await launchApp(userDataDir, commandArguments(entry.command, photoDir))
+    try {
+      const page = await app.firstWindow()
+      await expect(
+        page.getByRole('heading', { level: 1, name: folderName(photoDir) })
+      ).toBeVisible()
+    } finally {
+      await app.close()
+    }
   }
 })
