@@ -72,6 +72,8 @@ export const paramsHashOf = (preset: Preset): string => sha256(canonicalJson(pre
 
 type Options = {
   scanner: Scanner
+  /** Built-in and user presets. Defaults to the built-in ones. */
+  resolvePreset?: (id: string) => Promise<Preset | undefined>
   createExecutor: () => Executor
   now?: () => Date
 }
@@ -86,6 +88,7 @@ export type JobManager = {
 export const createJobManager = ({
   scanner,
   createExecutor,
+  resolvePreset = async (id) => findPreset(id),
   now = () => new Date()
 }: Options): JobManager => {
   /** One job per folder: the key is the source folder. */
@@ -95,7 +98,7 @@ export const createJobManager = ({
     const { folder } = request
     if (running.has(folder))
       throw new AppError('busy', 'Já existe uma aplicação em andamento nesta pasta.')
-    const preset = findPreset(request.presetId)
+    const preset = await resolvePreset(request.presetId)
     if (!preset) throw new AppError('unknown-preset', 'Preset não encontrado.')
     const presetRef = { id: preset.id, version: preset.version, paramsHash: paramsHashOf(preset) }
 

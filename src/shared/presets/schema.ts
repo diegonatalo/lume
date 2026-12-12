@@ -51,6 +51,16 @@ export const presetSchema = z.object({
   vignette: vignetteSchema.optional()
 })
 
+/** What the editor sends to save a preset: the store assigns the id (when new) and the version. */
+export const presetDraftSchema = z.object({
+  id: presetIdSchema.optional(),
+  name: z.string().trim().min(1).max(60),
+  description: z.string().max(200).default(''),
+  operations: z.array(operationSchema).max(32),
+  vignette: vignetteSchema.optional()
+})
+
+export type PresetDraft = z.infer<typeof presetDraftSchema>
 export type Operation = z.infer<typeof operationSchema>
 export type Vignette = z.infer<typeof vignetteSchema>
 export type Preset = z.infer<typeof presetSchema>

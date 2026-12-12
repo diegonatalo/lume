@@ -1,5 +1,5 @@
 import { protocol } from 'electron'
-import { findPreset } from '../shared/presets'
+import type { Preset } from '../shared/presets/schema'
 import type { PreviewCache } from './previews'
 
 export const SCHEME = 'lume'
@@ -44,7 +44,8 @@ export const parseImageUrl = (url: string): ParsedImageUrl | null => {
 /** Serves images of the photos in the open folders; `resolve` maps a hash to its path. */
 export const registerImageProtocol = (
   previews: PreviewCache,
-  resolve: (hash: string) => string | undefined
+  resolve: (hash: string) => string | undefined,
+  resolvePreset: (id: string) => Promise<Preset | undefined>
 ): void => {
   protocol.handle(SCHEME, async (request) => {
     const target = parseImageUrl(request.url)
@@ -55,7 +56,7 @@ export const registerImageProtocol = (
       if (target.kind === 'thumb') body = await previews.thumbnail(target.hash, path)
       else if (target.kind === 'before') body = await previews.before(target.hash, path)
       else {
-        const preset = findPreset(target.presetId)
+        const preset = await resolvePreset(target.presetId)
         if (!preset) return new Response(null, { status: 404 })
         body = await previews.after(target.hash, path, preset)
       }

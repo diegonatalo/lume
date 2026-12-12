@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
-import type { FolderView, PresetSummary } from '../../../shared/ipc'
+import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
 import { call, messageOf } from '../lib/api'
 import { defaultSelection, selectedEdited, selectedInOrder, toggle } from '../lib/selection'
@@ -10,7 +10,7 @@ import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
 import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
 
-type Props = { folder: FolderView; presets: PresetSummary[]; onClose: () => void }
+type Props = { folder: FolderView; presets: PresetInfo[]; onClose: () => void }
 
 type RunningJob = { id: string; total: number; done: number }
 

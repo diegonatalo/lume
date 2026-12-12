@@ -5,6 +5,8 @@ import type { IpcChannel, IpcEventName } from '../shared/ipc'
 export const allowedChannels: readonly IpcChannel[] = [
   'app:info',
   'presets:list',
+  'presets:save',
+  'presets:delete',
   'folder:pick',
   'folder:open',
   'folder:recent',

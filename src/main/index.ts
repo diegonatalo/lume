@@ -6,10 +6,10 @@ import workerPath from './worker?modulePath'
 import { analyzeGallery } from '../shared/gallery'
 import type { FolderView } from '../shared/ipc'
 import { validateFolderName } from '../shared/naming'
-import { presets } from '../shared/presets'
 import { createFolderAccess, folderName } from './folders'
 import { AppError, registerIpcHandlers, sendEvent } from './ipc'
 import { createJobManager } from './jobs'
+import { createPresetStore } from './preset-store'
 import { createPreviewCache } from './previews'
 import { registerImageProtocol, registerSchemePrivileges } from './protocol'
 import { createScanner } from './scan'
@@ -58,11 +58,16 @@ void app.whenReady().then(() => {
   const access = createFolderAccess(settings)
   const scanner = createScanner()
   const previews = createPreviewCache(join(userData, 'cache'))
-  const jobs = createJobManager({ scanner, createExecutor: () => createWorkerExecutor(workerPath) })
+  const presetStore = createPresetStore(join(userData, 'presets'))
+  const jobs = createJobManager({
+    scanner,
+    resolvePreset: presetStore.find,
+    createExecutor: () => createWorkerExecutor(workerPath)
+  })
 
   // Content hash -> path of the photos in the folders opened in this session.
   const photoPaths = new Map<string, string>()
-  registerImageProtocol(previews, (hash) => photoPaths.get(hash))
+  registerImageProtocol(previews, (hash) => photoPaths.get(hash), presetStore.find)
 
   const openFolder = async (folder: string): Promise<FolderView> => {
     const photos = analyzeGallery(await scanner.scanFolder(folder))
@@ -76,8 +81,9 @@ void app.whenReady().then(() => {
 
   registerIpcHandlers({
     'app:info': async () => ({ version: app.getVersion(), platform: process.platform }),
-    'presets:list': async () =>
-      presets.map(({ id, name, description, version }) => ({ id, name, description, version })),
+    'presets:list': presetStore.list,
+    'presets:save': presetStore.save,
+    'presets:delete': ({ id }) => presetStore.remove(id),
     'folder:pick': async (_input, event) => {
       const window = BrowserWindow.fromWebContents(event.sender)
       const options: Electron.OpenDialogOptions = {

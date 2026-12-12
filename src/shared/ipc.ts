@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { GalleryPhoto } from './gallery'
 import type { JobProgress, JobStartResult, JobSummary } from './jobs'
+import { presetDraftSchema, presetIdSchema, type Preset } from './presets/schema'
 
 /**
  * Typed IPC contract between the renderer and the main process.
@@ -15,7 +16,8 @@ export type AppInfo = {
   platform: NodeJS.Platform
 }
 
-export type PresetSummary = { id: string; name: string; description: string; version: number }
+/** A preset as the interface sees it: its full definition and whether it ships with the app. */
+export type PresetInfo = Preset & { builtIn: boolean }
 
 export type FolderView = {
   path: string
@@ -46,13 +48,18 @@ export const jobRequestSchema = z.object({
   outputName: z.string().max(255).optional()
 })
 
+export const presetDeleteSchema = z.object({ id: presetIdSchema })
+
 export const jobCancelSchema = z.object({ jobId: z.string().uuid() })
 
 const none = z.undefined()
 
 export const ipcContract = {
   'app:info': { input: none, output: {} as AppInfo },
-  'presets:list': { input: none, output: {} as PresetSummary[] },
+  'presets:list': { input: none, output: {} as PresetInfo[] },
+  /** Creates (no id) or updates one of the user's presets. */
+  'presets:save': { input: presetDraftSchema, output: {} as PresetInfo },
+  'presets:delete': { input: presetDeleteSchema, output: undefined as void },
   /** Opens the system folder dialog and scans the chosen folder. Null if canceled. */
   'folder:pick': { input: none, output: {} as FolderView | null },
   /** Scans a folder picked before (recent list or this session). */

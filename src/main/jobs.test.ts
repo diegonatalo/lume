@@ -255,4 +255,29 @@ describe('job manager', () => {
       chromaSubsampling: '4:4:4'
     })
   })
+
+  it('applies user presets resolved by id, with their own mark and folder', async () => {
+    const mine = {
+      id: 'noite-azul',
+      version: 3,
+      name: 'Noite azul',
+      description: '',
+      operations: [{ type: 'saturation' as const, amount: 0.5 }]
+    }
+    const manager = createJobManager({
+      scanner: createScanner(),
+      createExecutor: () => createInlineExecutor(),
+      resolvePreset: async (id) => (id === mine.id ? mine : undefined)
+    })
+    const summary = await new Promise<JobSummary>((resolve, reject) => {
+      manager
+        .start(
+          { folder, presetId: 'noite-azul', include: ['scene.jpg'] },
+          { progress: () => {}, done: resolve }
+        )
+        .catch(reject)
+    })
+    expect(summary).toMatchObject({ rendered: 1, outputName: 'noite-azul' })
+    expect(await readLumeMark(join(folder, 'noite-azul', 'scene.jpg'))).toBe('lume:noite-azul@v3')
+  })
 })
