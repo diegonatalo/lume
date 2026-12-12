@@ -1,9 +1,18 @@
 ```text
 src/
-  main/         processo principal: janela, segurança, IPC
-  preload/      ponte mínima window.lume (só canais do contrato)
+  shared/       código puro dos dois lados
+    presets/    presets em JSON, schema e operações de cor
+    lut.ts      LUT 3D e interpolação tetraédrica
+    plan.ts     o que cada aplicação faz (pular, refazer, copiar, renomear)
+    ipc.ts      contrato do IPC, validado com zod
+  main/         processo principal
+    jobs.ts     fila de trabalhos, manifesto e gravação atômica
+    worker.ts   edição em worker_threads (sharp)
+    protocol.ts miniaturas e prévias por lume://
+    fixtures/   fotos sintéticas e as referências do dark.py
+  preload/      ponte mínima window.lume
   renderer/     interface em React e Tailwind
-  shared/       código puro dos dois lados: contrato do IPC
 e2e/            testes de ponta a ponta (Playwright com Electron)
+scripts/        geração das fotos sintéticas
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```

@@ -47,22 +47,58 @@
   },
   "highlights": [
     {
-      "title": "Seguro por padrão",
-      "desc": "Renderer em sandbox, com isolamento de contexto e sem Node; o preload expõe só uma ponte com IPC tipado e validado com zod."
+      "title": "Fiel ao script aprovado",
+      "desc": "O preset dark-aesthetic reproduz o script em Python que o originou: o teste compara com referências geradas por ele e exige diferença média abaixo de 1/255 por canal."
     },
     {
-      "title": "Originais intocadas",
-      "desc": "A edição vai para uma subpasta com o nome do preset; as fotos de origem nunca são alteradas."
+      "title": "Preset como LUT 3D",
+      "desc": "Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A mesma LUT servirá para a prévia em WebGL."
+    },
+    {
+      "title": "Nada é refeito à toa",
+      "desc": "Um manifesto com o SHA-256 de cada original e a versão do preset faz a segunda aplicação pular o que já está pronto e refazer só o que mudou."
+    },
+    {
+      "title": "Seguro por padrão",
+      "desc": "Renderer em sandbox, sem Node, com IPC tipado e validado com zod; as imagens chegam por um protocolo próprio, endereçadas pelo hash, nunca por file://."
     },
     {
       "title": "Testado de verdade",
-      "desc": "Vitest na lógica e Playwright abrindo o app compilado, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux."
+      "desc": "Vitest na lógica e Playwright abrindo o app compilado numa pasta de fixtures, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux."
     }
   ],
   "features": [
     {
-      "title": "Base do app",
-      "desc": "Janela Electron com React e Tailwind, IPC tipado e CI no Windows e no Linux. A galeria e os presets chegam na Fase 1."
+      "title": "Abrir uma pasta",
+      "desc": "Pelo diálogo do sistema ou pela lista de pastas recentes. Só os arquivos do nível de cima entram: JPEG, PNG, WebP e AVIF."
+    },
+    {
+      "title": "Galeria",
+      "desc": "Virtualizada, com miniaturas em cache pelo hash do conteúdo, para pastas com centenas de fotos."
+    },
+    {
+      "title": "Antes e depois",
+      "desc": "A original e a versão com o preset lado a lado, com a orientação EXIF aplicada."
+    },
+    {
+      "title": "Aplicar em paralelo",
+      "desc": "Um worker por núcleo (menos um), com progresso, cancelamento e um resumo no fim: editadas, puladas e duplicadas."
+    },
+    {
+      "title": "Originais intocadas",
+      "desc": "A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume."
+    },
+    {
+      "title": "Duplicatas e fotos já editadas",
+      "desc": "Cópias idênticas recebem o selo “Duplicada” e são editadas uma vez só; fotos com a marca do Lume ficam de fora, para o efeito não se somar."
+    },
+    {
+      "title": "Sem sobrescrever em silêncio",
+      "desc": "Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; pasta com o mesmo nome que não é do Lume pede outro nome."
+    },
+    {
+      "title": "Gravação atômica",
+      "desc": "Cada foto é gravada num .tmp e renomeada no fim; fechar o app no meio não deixa arquivo pela metade."
     }
   ],
   "credits": [],

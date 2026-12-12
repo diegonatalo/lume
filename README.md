@@ -27,22 +27,33 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 
 ## Destaques
 
-- **Seguro por padrão.** Renderer em sandbox, com isolamento de contexto e sem Node; o preload expõe só uma ponte com IPC tipado e validado com zod.
-- **Originais intocadas.** A edição vai para uma subpasta com o nome do preset; as fotos de origem nunca são alteradas.
-- **Testado de verdade.** Vitest na lógica e Playwright abrindo o app compilado, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux.
+- **Fiel ao script aprovado.** O preset dark-aesthetic reproduz o script em Python que o originou: o teste compara com referências geradas por ele e exige diferença média abaixo de 1/255 por canal.
+- **Preset como LUT 3D.** Os parâmetros viram uma LUT 33³ com interpolação tetraédrica; a vinheta, que depende da posição do pixel, vem depois. A mesma LUT servirá para a prévia em WebGL.
+- **Nada é refeito à toa.** Um manifesto com o SHA-256 de cada original e a versão do preset faz a segunda aplicação pular o que já está pronto e refazer só o que mudou.
+- **Seguro por padrão.** Renderer em sandbox, sem Node, com IPC tipado e validado com zod; as imagens chegam por um protocolo próprio, endereçadas pelo hash, nunca por file://.
+- **Testado de verdade.** Vitest na lógica e Playwright abrindo o app compilado numa pasta de fixtures, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux.
 
 ## Funcionalidades
 
-- **Base do app.** Janela Electron com React e Tailwind, IPC tipado e CI no Windows e no Linux. A galeria e os presets chegam na Fase 1.
+- **Abrir uma pasta.** Pelo diálogo do sistema ou pela lista de pastas recentes. Só os arquivos do nível de cima entram: JPEG, PNG, WebP e AVIF.
+- **Galeria.** Virtualizada, com miniaturas em cache pelo hash do conteúdo, para pastas com centenas de fotos.
+- **Antes e depois.** A original e a versão com o preset lado a lado, com a orientação EXIF aplicada.
+- **Aplicar em paralelo.** Um worker por núcleo (menos um), com progresso, cancelamento e um resumo no fim: editadas, puladas e duplicadas.
+- **Originais intocadas.** A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume.
+- **Duplicatas e fotos já editadas.** Cópias idênticas recebem o selo “Duplicada” e são editadas uma vez só; fotos com a marca do Lume ficam de fora, para o efeito não se somar.
+- **Sem sobrescrever em silêncio.** Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; pasta com o mesmo nome que não é do Lume pede outro nome.
+- **Gravação atômica.** Cada foto é gravada num .tmp e renomeada no fim; fechar o app no meio não deixa arquivo pela metade.
 
 ## Como funciona
 
-| Camada | O que faz |
+| Etapa | O que acontece |
 |---|---|
-| **Interface** | React em uma janela com `sandbox` e `contextIsolation`, sem Node. Fala com o resto só por `window.lume`. |
-| **Preload** | Expõe `invoke` e `on`, e recusa qualquer canal fora do contrato. |
-| **IPC** | Cada canal tem um schema do zod em `src/shared/ipc.ts`; o processo principal valida a entrada e só aceita chamadas da página do próprio app. |
-| **Processo principal** | Sistema de arquivos, fila de trabalhos e gravação. |
+| **Abrir a pasta** | O processo principal lista as fotos do nível de cima, calcula o SHA-256 de cada uma e procura a marca do Lume nos metadados. Duplicatas exatas são agrupadas pelo hash. |
+| **Preset** | Um JSON versionado com as operações de cor e a vinheta. As operações viram uma LUT 3D de 33³; a vinheta é aplicada depois, pela posição do pixel. |
+| **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. |
+| **Editar** | Um worker por núcleo (menos um) decodifica com o sharp (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
+| **Gravar** | O processo principal renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. |
+| **Segurança** | Renderer em sandbox e sem Node; o IPC só aceita os canais do contrato, com entrada validada; caminhos só valem em pastas que a pessoa escolheu; imagens chegam por `lume://<tipo>/<hash>`. |
 
 ## Rodando localmente
 
@@ -79,11 +90,16 @@ pnpm dev        # abre o app com recarga automática
 pnpm test
 ```
 
-Usa [Vitest](https://vitest.dev). Os testes cobrem a validação do IPC (entrada inválida, erros conhecidos e escondidos), a configuração de segurança da janela e a lista de canais que o preload aceita.
+Usa [Vitest](https://vitest.dev). Os testes cobrem:
+
+- **Fidelidade:** o `dark-aesthetic` contra referências geradas uma vez pelo script aprovado (`dark.py`) a partir de fotos sintéticas (gradiente de cores, ruído, PNG com transparência, tons de cinza, WebP e um JPEG com orientação EXIF). A diferença média por canal precisa ficar abaixo de 1/255.
+- **LUT e vinheta:** ordem dos nós, interpolação tetraédrica (exata em transformações lineares, nos seis tetraedros), precisão da LUT 33³ contra a fórmula e a vinheta nos cantos e em imagens largas.
+- **Planejamento:** pular o que já está pronto, refazer a original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
+- **Processo principal:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, URLs do protocolo `lume://` e a validação do IPC.
 
 Para reexecutar ao salvar: `pnpm test:watch`.
 
-Os testes de ponta a ponta (Playwright, em `e2e/`) abrem o app compilado com um perfil descartável e conferem que a página não tem acesso ao Node, que canais fora do contrato são recusados e que a tela passa no [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA).
+Os testes de ponta a ponta (Playwright, em `e2e/`) abrem o app compilado com um perfil descartável numa pasta de fixtures (com uma duplicata, uma colisão de nome e uma foto já editada): aplicam o preset, aplicam de novo e conferem que nada foi refeito, abrem o antes e depois, pedem outro nome quando a pasta já existe, lembram a pasta recente e passam o [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA) em cada tela.
 
 ```bash
 pnpm exec playwright install   # só na primeira vez
@@ -97,11 +113,20 @@ pnpm test:e2e
 
 ```text
 src/
-  main/         processo principal: janela, segurança, IPC
-  preload/      ponte mínima window.lume (só canais do contrato)
+  shared/       código puro dos dois lados
+    presets/    presets em JSON, schema e operações de cor
+    lut.ts      LUT 3D e interpolação tetraédrica
+    plan.ts     o que cada aplicação faz (pular, refazer, copiar, renomear)
+    ipc.ts      contrato do IPC, validado com zod
+  main/         processo principal
+    jobs.ts     fila de trabalhos, manifesto e gravação atômica
+    worker.ts   edição em worker_threads (sharp)
+    protocol.ts miniaturas e prévias por lume://
+    fixtures/   fotos sintéticas e as referências do dark.py
+  preload/      ponte mínima window.lume
   renderer/     interface em React e Tailwind
-  shared/       código puro dos dois lados: contrato do IPC
 e2e/            testes de ponta a ponta (Playwright com Electron)
+scripts/        geração das fotos sintéticas
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```
 
@@ -109,9 +134,9 @@ docs/readme/    textos deste README (gerado pelo readme-kit)
 
 ## Próximos passos
 
-- [ ] Fase 1: galeria da pasta, preset `dark-aesthetic`, aplicação em paralelo com manifesto e duplicatas.
-- [ ] Fase 2: mais presets, editor com prévia ao vivo, presets próprios e importação de `.cube`.
-- [ ] Fase 3: instalador e "Abrir no Lume" no menu de contexto do Explorer.
+- [ ] Fase 2: mais presets, editor com sliders e prévia ao vivo em WebGL2 (a mesma LUT como textura 3D), presets próprios e importação de `.cube`.
+- [ ] Fase 2: fotos parecidas (dHash de 64 bits), observar a pasta e aplicar só nas selecionadas.
+- [ ] Fase 3: instalador com o electron-builder e "Abrir no Lume" no menu de contexto do Explorer.
 
 ## Créditos e licença
 

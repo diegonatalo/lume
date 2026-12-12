@@ -50,7 +50,7 @@ App desktop (Electron) que aplica presets de foto a uma pasta inteira, localment
 - Toda lógica nova vem com teste no mesmo commit (`*.test.ts` ao lado do arquivo). `pnpm test` roda o Vitest.
 - E2E (`pnpm test:e2e`) roda o app compilado em `out/` com um perfil descartável (`LUME_USER_DATA_DIR`) e pastas temporárias. O diálogo de pasta é simulado no processo principal. Seletores por papel e nome.
 - Acessibilidade: o E2E roda o axe (WCAG 2.1 A e AA) em cada tela pelo `e2e/axe.ts`. A violação se corrige no app.
-- Fotos de teste são sintéticas (`scripts/make-fixtures.ts`). Nunca commite fotos pessoais: o repositório é público.
+- Fotos de teste são sintéticas (`scripts/make-fixtures.mts`). Nunca commite fotos pessoais: o repositório é público.
 
 ## Interface
 
