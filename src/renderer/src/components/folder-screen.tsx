@@ -9,6 +9,7 @@ import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
 import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
+import { PresetEditor } from './preset-editor'
 
 type Props = {
   folder: FolderView
@@ -39,6 +40,8 @@ export const FolderScreen = ({
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [editing, setEditing] = useState(false)
+  const editButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
   const jobId = useRef<string | null>(null)
@@ -50,9 +53,13 @@ export const FolderScreen = ({
   const busy = starting || job !== null || folder.running
 
   useEffect(() => {
+    if (editing) return
     document.title = `${folder.name} · Lume`
+  }, [folder.name, editing])
+
+  useEffect(() => {
     heading.current?.focus()
-  }, [folder.name])
+  }, [])
 
   const finish = useCallback((done: JobSummary) => {
     const focusWasLost = document.activeElement === document.body || document.activeElement === null
@@ -157,9 +164,37 @@ export const FolderScreen = ({
     }
   }
 
+  const closeEditor = (message?: string): void => {
+    setEditing(false)
+    if (message) setStatus(message)
+    // The folder screen comes back on the next render.
+    requestAnimationFrame(() => editButton.current?.focus())
+  }
+
   const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
   const edited = selectedEdited(folder.photos, selection)
+
+  if (editing && preset) {
+    return (
+      <PresetEditor
+        preset={preset}
+        photos={folder.photos}
+        initialPhoto={folder.photos.find((p) => selection.has(p.name))?.hash ?? null}
+        onClose={() => closeEditor()}
+        onSaved={async (saved) => {
+          await onPresetsChanged()
+          setPresetId(saved.id)
+          closeEditor(`Preset “${saved.name}” salvo (versão ${saved.version}).`)
+        }}
+        onDeleted={async () => {
+          const list = await onPresetsChanged()
+          setPresetId(list[0]?.id ?? '')
+          closeEditor('Preset excluído.')
+        }}
+      />
+    )
+  }
 
   return (
     <div className="flex h-screen flex-col">
@@ -211,6 +246,9 @@ export const FolderScreen = ({
               )}
             </select>
           </label>
+          <Button ref={editButton} onClick={() => preset && setEditing(true)}>
+            Editar preset
+          </Button>
           <Button onClick={importCube}>Importar .cube</Button>
           <Button onClick={() => setSelection(new Set(folder.photos.map((p) => p.name)))}>
             Marcar todas

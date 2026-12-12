@@ -7,7 +7,11 @@ export const SCHEME = 'lume'
 /** Must run before `app.whenReady()`. */
 export const registerSchemePrivileges = (): void => {
   protocol.registerSchemesAsPrivileged([
-    { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
+    {
+      scheme: SCHEME,
+      // corsEnabled + the header below: the editor reads the pixels into WebGL.
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
+    }
   ])
 }
 
@@ -63,7 +67,8 @@ export const registerImageProtocol = (
       return new Response(new Uint8Array(body), {
         headers: {
           'content-type': 'image/jpeg',
-          'cache-control': 'private, max-age=31536000, immutable'
+          'cache-control': 'private, max-age=31536000, immutable',
+          'access-control-allow-origin': '*'
         }
       })
     } catch {

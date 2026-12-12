@@ -1,0 +1,304 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { CubeLut } from '../../../shared/cube'
+import type { GalleryPhoto } from '../../../shared/gallery'
+import type { PresetInfo } from '../../../shared/ipc'
+import {
+  fromAdjustments,
+  NEUTRAL,
+  SLIDERS,
+  toAdjustments,
+  type Adjustments,
+  type AdjustmentKey
+} from '../../../shared/presets/adjustments'
+import { useLivePreview } from '../hooks/use-live-preview'
+import { call, messageOf } from '../lib/api'
+import { compileForPreview } from '../lib/preview-compile'
+import { Button } from './button'
+import { Modal } from './modal'
+
+type Props = {
+  preset: PresetInfo
+  photos: GalleryPhoto[]
+  initialPhoto: string | null
+  onSaved: (saved: PresetInfo) => void
+  onDeleted: () => void
+  onClose: () => void
+}
+
+const groups = [...new Set(SLIDERS.map((s) => s.group))]
+
+const format = (key: AdjustmentKey, value: number): string =>
+  key === 'exposure'
+    ? `${value > 0 ? '+' : ''}${value.toFixed(2)}`
+    : value.toFixed(key.startsWith('shadow') ? 3 : 2)
+
+const Preview = ({
+  hash,
+  showOriginal,
+  compiled
+}: {
+  hash: string
+  showOriginal: boolean
+  compiled: ReturnType<typeof compileForPreview>
+}): React.JSX.Element => {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const url = `lume://before/${hash}`
+  const state = useLivePreview(canvas, url, compiled)
+  return (
+    <div className="bg-ink-950 relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg p-2">
+      <canvas
+        ref={canvas}
+        role="img"
+        aria-label="Prévia com o preset"
+        data-renderer={state.kind ?? ''}
+        className={
+          showOriginal || state.status !== 'ready'
+            ? 'hidden'
+            : 'absolute inset-0 h-full w-full object-contain p-2'
+        }
+      />
+      {showOriginal && (
+        <img
+          src={url}
+          alt="Foto original"
+          className="absolute inset-0 h-full w-full object-contain p-2"
+        />
+      )}
+      {state.status === 'loading' && <p className="text-ink-300 text-sm">Carregando a foto…</p>}
+      {state.status === 'error' && (
+        <p className="text-sm text-red-300">Não foi possível abrir esta foto.</p>
+      )}
+    </div>
+  )
+}
+
+export const PresetEditor = ({
+  preset,
+  photos,
+  initialPhoto,
+  onSaved,
+  onDeleted,
+  onClose
+}: Props): React.JSX.Element => {
+  const initial = useMemo(() => toAdjustments(preset), [preset])
+  const [adjustments, setAdjustments] = useState<Adjustments>(initial ?? NEUTRAL)
+  const [name, setName] = useState(preset.builtIn ? `${preset.name} (meu)` : preset.name)
+  const [photo, setPhoto] = useState(initialPhoto ?? photos[0]?.hash ?? null)
+  const [cube, setCube] = useState<CubeLut | null>(null)
+  const [showOriginal, setShowOriginal] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [nameError, setNameError] = useState<string | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    heading.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!preset.cube) return
+    call('presets:cube', { sha256: preset.cube.sha256 }).then(setCube, (e) =>
+      setError(messageOf(e))
+    )
+  }, [preset.cube])
+
+  const draft = fromAdjustments(adjustments)
+  const compiled = useMemo(
+    () => compileForPreview(draft.operations, draft.vignette, cube),
+    // `draft` is derived from `adjustments`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [adjustments, cube]
+  )
+  const waitingCube = preset.cube !== undefined && cube === null
+
+  const save = async (asNew: boolean): Promise<void> => {
+    if (saving) return
+    const trimmed = name.trim()
+    if (!trimmed) {
+      setNameError('Dê um nome ao preset.')
+      nameInput.current?.focus()
+      return
+    }
+    setNameError(null)
+    setSaving(true)
+    setError('')
+    try {
+      const saved = await call('presets:save', {
+        id: asNew ? undefined : preset.id,
+        name: trimmed,
+        description:
+          preset.builtIn || asNew ? `Feito a partir de ${preset.name}.` : preset.description,
+        cube: preset.cube,
+        ...draft
+      })
+      onSaved(saved)
+    } catch (e) {
+      setError(messageOf(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const remove = async (): Promise<void> => {
+    try {
+      await call('presets:delete', { id: preset.id })
+      setConfirmDelete(false)
+      onDeleted()
+    } catch (e) {
+      setConfirmDelete(false)
+      setError(messageOf(e))
+    }
+  }
+
+  return (
+    <div className="flex h-screen flex-col">
+      <header className="border-ink-700 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-6 py-3">
+        <Button variant="ghost" onClick={onClose}>
+          ← Voltar
+        </Button>
+        <h1 ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-xl font-semibold">
+          Editar: {preset.name}
+        </h1>
+        {photos.length > 0 && (
+          <label className="flex items-center gap-2 text-sm">
+            Foto da prévia
+            <select
+              value={photo ?? ''}
+              onChange={(event) => setPhoto(event.target.value)}
+              className="bg-ink-900 border-ink-500 max-w-56 rounded-lg border px-2 py-1"
+            >
+              {photos.map((p) => (
+                <option key={p.name} value={p.hash}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <Button aria-pressed={showOriginal} onClick={() => setShowOriginal((v) => !v)}>
+          Ver original
+        </Button>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:flex-row">
+        <section aria-label="Prévia" className="flex min-h-64 min-w-0 flex-1 flex-col">
+          {photo && !waitingCube ? (
+            <Preview key={photo} hash={photo} showOriginal={showOriginal} compiled={compiled} />
+          ) : (
+            <p className="text-ink-300 p-4 text-sm">
+              {waitingCube ? 'Carregando a LUT…' : 'Abra uma pasta com fotos para ver a prévia.'}
+            </p>
+          )}
+        </section>
+
+        <section
+          aria-label="Ajustes"
+          className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto md:w-80"
+        >
+          {initial === null && (
+            <p className="text-sm text-amber-200">
+              Este preset usa uma ordem de ajustes que o editor não representa; os controles começam
+              do zero.
+            </p>
+          )}
+          {preset.cube && (
+            <p className="text-ink-300 text-sm">
+              LUT: {preset.cube.file}. Os ajustes abaixo são aplicados depois dela.
+            </p>
+          )}
+          {groups.map((group) => (
+            <fieldset key={group} className="border-ink-700 rounded-lg border p-3">
+              <legend className="px-1 text-sm font-semibold">{group}</legend>
+              {SLIDERS.filter((s) => s.group === group).map((s) => {
+                const id = `slider-${s.key}`
+                return (
+                  <div key={s.key} className="mt-2">
+                    <div className="flex justify-between text-sm">
+                      <label htmlFor={id}>{s.label}</label>
+                      <output htmlFor={id} className="text-ink-300 tabular-nums">
+                        {format(s.key, adjustments[s.key])}
+                      </output>
+                    </div>
+                    <input
+                      id={id}
+                      type="range"
+                      min={s.min}
+                      max={s.max}
+                      step={s.step}
+                      value={adjustments[s.key]}
+                      onChange={(event) =>
+                        setAdjustments((a) => ({ ...a, [s.key]: Number(event.target.value) }))
+                      }
+                      className="accent-glow-400 w-full"
+                    />
+                  </div>
+                )
+              })}
+            </fieldset>
+          ))}
+
+          <Button onClick={() => setAdjustments(initial ?? NEUTRAL)}>Desfazer mudanças</Button>
+
+          <div className="border-ink-700 flex flex-col gap-2 rounded-lg border p-3">
+            <label htmlFor="preset-name" className="text-sm font-medium">
+              Nome do preset
+            </label>
+            <input
+              ref={nameInput}
+              id="preset-name"
+              value={name}
+              maxLength={60}
+              onChange={(event) => setName(event.target.value)}
+              aria-invalid={nameError !== null}
+              aria-describedby={nameError ? 'preset-name-error' : undefined}
+              className="bg-ink-950 border-ink-500 rounded-lg border px-3 py-2"
+            />
+            {nameError && (
+              <p id="preset-name-error" className="text-sm text-red-300">
+                {nameError}
+              </p>
+            )}
+            {!preset.builtIn && (
+              <Button variant="primary" aria-disabled={saving} onClick={() => save(false)}>
+                Salvar
+              </Button>
+            )}
+            <Button
+              variant={preset.builtIn ? 'primary' : 'secondary'}
+              aria-disabled={saving}
+              onClick={() => save(true)}
+            >
+              Salvar como novo preset
+            </Button>
+            {!preset.builtIn && (
+              <Button variant="ghost" onClick={() => setConfirmDelete(true)}>
+                Excluir preset
+              </Button>
+            )}
+          </div>
+          <p role="alert" className="text-sm text-red-300">
+            {error}
+          </p>
+        </section>
+      </div>
+
+      {confirmDelete && (
+        <Modal title="Excluir preset?" onClose={() => setConfirmDelete(false)}>
+          <p className="text-ink-300">
+            “{preset.name}” sai da lista. As fotos já editadas com ele continuam como estão.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setConfirmDelete(false)}>
+              Cancelar
+            </Button>
+            <Button variant="primary" onClick={remove}>
+              Excluir
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
