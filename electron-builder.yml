@@ -1,5 +1,6 @@
-# Packaging is Phase 3 (installer and Explorer context menu). Kept ready so
-# `pnpm build:unpack` produces a runnable app.
+# Windows: NSIS installer per user (no admin rights), with "Abrir no Lume"
+# in Explorer's context menu (build/installer.nsh). Linux: AppImage and deb.
+# Icons come from build/icon.svg (`pnpm icons`).
 appId: dev.diegonatalo.lume
 productName: Lume
 directories:
@@ -22,17 +23,32 @@ asarUnpack:
   - node_modules/@img/**
 win:
   executableName: lume
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch: [x64]
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages: [pt_BR]
+  language: '1046'
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+  createStartMenuShortcut: true
+  # Presets and settings in %APPDATA%\lume stay after an uninstall.
+  deleteAppDataOnUninstall: false
 linux:
   target:
     - AppImage
     - deb
   maintainer: Diego Natalo
   category: Graphics
+  icon: build/icon.png
+  # Lets file managers offer Lume for folders ("Abrir com").
+  mimeTypes: [inode/directory]
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false

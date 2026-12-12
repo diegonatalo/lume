@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Lume: a circle of light, half as shot and half with the dark preset. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1c22"/>
+      <stop offset="1" stop-color="#0d0d10"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0.38" cy="0.36" r="0.75">
+      <stop offset="0" stop-color="#fff1cf"/>
+      <stop offset="0.45" stop-color="#f2c46d"/>
+      <stop offset="1" stop-color="#c7862f"/>
+    </radialGradient>
+    <radialGradient id="dark" cx="0.62" cy="0.64" r="0.75">
+      <stop offset="0" stop-color="#5b5560"/>
+      <stop offset="1" stop-color="#2a2830"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.55" stop-color="#f2c46d" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#f2c46d" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="before"><polygon points="0,0 512,0 0,512"/></clipPath>
+    <clipPath id="after"><polygon points="512,0 512,512 0,512"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="200" fill="url(#glow)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#light)" clip-path="url(#before)"/>
+  <circle cx="256" cy="256" r="150" fill="url(#dark)" clip-path="url(#after)"/>
+  <line x1="155" y1="357" x2="357" y2="155" stroke="#0d0d10" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="150" fill="none" stroke="#f2c46d" stroke-opacity="0.55" stroke-width="6"/>
+</svg>

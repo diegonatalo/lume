@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { isInputImage } from '../shared/naming'
 
 /**
@@ -17,6 +18,14 @@ export const pathFromArgv = (
   const args = argv.slice(1).filter((arg) => arg !== '' && !arg.startsWith('-'))
   const candidate = args[defaultApp ? 1 : 0]
   if (candidate === undefined) return null
+  // Linux file managers may pass a file:// URL (Exec=lume %U).
+  if (/^file:\/\//i.test(candidate)) {
+    try {
+      return resolve(fileURLToPath(candidate))
+    } catch {
+      return null
+    }
+  }
   return isAbsolute(candidate) ? resolve(candidate) : resolve(cwd, candidate)
 }
 

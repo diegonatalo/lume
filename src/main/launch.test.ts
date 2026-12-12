@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { folderForLaunch, pathFromArgv } from './launch'
 
@@ -43,6 +44,19 @@ describe('pathFromArgv', () => {
       )
     ).toBe(resolve(cwd, 'fotos com espaço'))
     expect(pathFromArgv(['lume.exe', '--original-process-start-time=1'], false, cwd)).toBeNull()
+  })
+})
+
+describe('pathFromArgv with URLs', () => {
+  it('turns a file:// URL into a path', () => {
+    const folder = resolve(tmpdir(), 'fotos de verão')
+    expect(pathFromArgv(['lume', pathToFileURL(folder).href], false, cwd)).toBe(folder)
+  })
+
+  it('refuses a file URL from another host', () => {
+    expect(pathFromArgv(['lume', 'file://servidor/fotos'], false, cwd)).toBe(
+      process.platform === 'win32' ? resolve('//servidor/fotos') : null
+    )
   })
 })
 
