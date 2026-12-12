@@ -19,6 +19,10 @@ export const isInputImage = (name: string): boolean =>
   !name.toLowerCase().endsWith(TMP_SUFFIX) &&
   (INPUT_EXTENSIONS as readonly string[]).includes(extensionOf(name))
 
+/** A bare file name: no folders, not `.` or `..`. Guards names read from a manifest on disk. */
+export const isPlainFileName = (name: string): boolean =>
+  name.length > 0 && name !== '.' && name !== '..' && !/[/\\:]/.test(name) && !/\p{Cc}/u.test(name)
+
 /** Comparison key for file names: Windows and macOS file systems ignore case. */
 export const nameKey = (name: string): string => name.normalize('NFC').toLowerCase()
 

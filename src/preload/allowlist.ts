@@ -2,5 +2,15 @@ import type { IpcChannel, IpcEventName } from '../shared/ipc'
 
 // Repeated from src/shared/ipc.ts (checked by allowlist.test.ts) so the
 // sandboxed preload bundles neither zod nor the contract schemas.
-export const allowedChannels: readonly IpcChannel[] = ['app:info']
-export const allowedEvents: readonly IpcEventName[] = []
+export const allowedChannels: readonly IpcChannel[] = [
+  'app:info',
+  'presets:list',
+  'folder:pick',
+  'folder:open',
+  'folder:recent',
+  'folder:forget',
+  'folder:reveal',
+  'job:start',
+  'job:cancel'
+]
+export const allowedEvents: readonly IpcEventName[] = ['job:progress', 'job:done']

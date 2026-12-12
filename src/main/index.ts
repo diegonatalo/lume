@@ -1,17 +1,31 @@
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { registerIpcHandlers } from './ipc'
+import workerPath from './worker?modulePath'
+import { analyzeGallery } from '../shared/gallery'
+import type { FolderView } from '../shared/ipc'
+import { validateFolderName } from '../shared/naming'
+import { presets } from '../shared/presets'
+import { createFolderAccess, folderName } from './folders'
+import { AppError, registerIpcHandlers, sendEvent } from './ipc'
+import { createJobManager } from './jobs'
+import { createPreviewCache } from './previews'
+import { registerImageProtocol, registerSchemePrivileges } from './protocol'
+import { createScanner } from './scan'
 import { hardenSession, secureWebPreferences, setRendererUrl } from './security'
+import { createSettingsStore } from './settings'
+import { createWorkerExecutor } from './worker-pool'
 
 // Tests point the app to a throwaway profile so they never touch the user's data.
 if (process.env['LUME_USER_DATA_DIR']) app.setPath('userData', process.env['LUME_USER_DATA_DIR'])
 
+registerSchemePrivileges()
+
 const createWindow = (): BrowserWindow => {
   const window = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: 1280,
+    height: 840,
     minWidth: 640,
     minHeight: 480,
     show: false,
@@ -37,11 +51,71 @@ const createWindow = (): BrowserWindow => {
 void app.whenReady().then(() => {
   electronApp.setAppUserModelId('dev.diegonatalo.lume')
   hardenSession()
-
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
+  const userData = app.getPath('userData')
+  const settings = createSettingsStore(userData)
+  const access = createFolderAccess(settings)
+  const scanner = createScanner()
+  const previews = createPreviewCache(join(userData, 'cache'))
+  const jobs = createJobManager({ scanner, createExecutor: () => createWorkerExecutor(workerPath) })
+
+  // Content hash -> path of the photos in the folders opened in this session.
+  const photoPaths = new Map<string, string>()
+  registerImageProtocol(previews, (hash) => photoPaths.get(hash))
+
+  const openFolder = async (folder: string): Promise<FolderView> => {
+    const photos = analyzeGallery(await scanner.scanFolder(folder))
+    for (const photo of photos) photoPaths.set(photo.hash, join(folder, photo.name))
+    await settings.addRecent(folder)
+    return { path: folder, name: folderName(folder), photos, running: jobs.isRunning(folder) }
+  }
+
+  const recent = async (): Promise<{ path: string; name: string }[]> =>
+    (await settings.load()).recentFolders.map((path) => ({ path, name: folderName(path) }))
+
   registerIpcHandlers({
-    'app:info': async () => ({ version: app.getVersion(), platform: process.platform })
+    'app:info': async () => ({ version: app.getVersion(), platform: process.platform }),
+    'presets:list': async () =>
+      presets.map(({ id, name, description, version }) => ({ id, name, description, version })),
+    'folder:pick': async (_input, event) => {
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const options: Electron.OpenDialogOptions = {
+        title: 'Escolha a pasta com as fotos',
+        properties: ['openDirectory']
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options)
+      const chosen = result.filePaths[0]
+      if (result.canceled || !chosen) return null
+      return openFolder(await access.authorize(access.allow(chosen)))
+    },
+    'folder:open': async ({ path }) => openFolder(await access.authorize(path)),
+    'folder:recent': recent,
+    'folder:forget': async ({ path }) => {
+      await settings.removeRecent(path)
+      return recent()
+    },
+    'folder:reveal': async ({ path, subfolder }) => {
+      const folder = await access.authorize(path)
+      if (subfolder !== undefined && validateFolderName(subfolder)) {
+        throw new AppError('invalid-output-name', 'Pasta inválida.')
+      }
+      const error = await shell.openPath(subfolder ? join(folder, subfolder) : folder)
+      if (error) throw new AppError('reveal-failed', 'Não foi possível abrir a pasta.')
+    },
+    'job:start': async (request, event) => {
+      const folder = await access.authorize(request.folder)
+      return jobs.start(
+        { ...request, folder },
+        {
+          progress: (progress) => sendEvent(event.sender, 'job:progress', progress),
+          done: (summary) => sendEvent(event.sender, 'job:done', summary)
+        }
+      )
+    },
+    'job:cancel': async ({ jobId }) => jobs.cancel(jobId)
   })
 
   createWindow()
@@ -49,6 +123,10 @@ void app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+
+  // Closing mid-run: stop dispatching. Finished photos are already in the
+  // manifest; a half-written one is only a .tmp, removed on the next run.
+  app.on('before-quit', () => jobs.cancelAll())
 })
 
 app.on('window-all-closed', () => {

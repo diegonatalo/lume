@@ -22,7 +22,10 @@ describe('parseManifest', () => {
     'text',
     { app: 'other', format: 1, presetId: 'x', entries: [] },
     { app: 'lume', format: 2, presetId: 'x', entries: [] },
-    { app: 'lume', format: 1, presetId: 'x', entries: [{ ...entry, sourceHash: 'short' }] }
+    { app: 'lume', format: 1, presetId: 'x', entries: [{ ...entry, sourceHash: 'short' }] },
+    { app: 'lume', format: 1, presetId: 'x', entries: [{ ...entry, output: '../../evil.jpg' }] },
+    { app: 'lume', format: 1, presetId: 'x', entries: [{ ...entry, output: 'C:evil.jpg' }] },
+    { app: 'lume', format: 1, presetId: 'x', entries: [{ ...entry, source: '..' }] }
   ])('rejects %j', (value) => {
     expect(parseManifest(value)).toBeNull()
   })

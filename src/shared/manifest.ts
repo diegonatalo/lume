@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { isPlainFileName } from './naming'
+
+const fileName = z.string().refine(isPlainFileName, 'not a plain file name')
 
 /**
  * `.lume.json` in each output folder: what the app wrote there, so a second
@@ -6,14 +9,14 @@ import { z } from 'zod'
  */
 export const manifestEntrySchema = z.object({
   /** Name of the original, in the parent folder. */
-  source: z.string().min(1),
+  source: fileName,
   /** SHA-256 of the original's bytes. */
   sourceHash: z.string().regex(/^[0-9a-f]{64}$/),
   presetId: z.string().min(1),
   presetVersion: z.number().int().positive(),
   paramsHash: z.string().regex(/^[0-9a-f]{64}$/),
   /** Name of the generated file, in the output folder. */
-  output: z.string().min(1),
+  output: fileName,
   createdAt: z.string()
 })
 

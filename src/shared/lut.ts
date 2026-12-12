@@ -56,7 +56,7 @@ export const sampleLut = (
 const clampUnit = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v)
 
 /** Shared core: corner (r0, g0, b0) and fractional offsets in [0, 1]. */
-const interpolate = (
+export const interpolate = (
   lut: Lut3d,
   r0: number,
   g0: number,
@@ -136,7 +136,7 @@ const interpolate = (
  * Per 8-bit level: the lower LUT node and the fractional offset. Lets the
  * pixel loop skip the divisions and floors.
  */
-const levelTables = (size: number): { node: Int32Array; frac: Float64Array } => {
+export const levelTables = (size: number): { node: Int32Array; frac: Float64Array } => {
   const n = size - 1
   const node = new Int32Array(256)
   const frac = new Float64Array(256)
