@@ -9,8 +9,18 @@ import { z } from 'zod'
 const rgb = z.tuple([z.number(), z.number(), z.number()])
 
 export const operationSchema = z.discriminatedUnion('type', [
+  /** Warmer (temperature > 0) or cooler, greener (tint < 0) or more magenta. Both in [-1, 1]. */
+  z.object({
+    type: z.literal('white-balance'),
+    temperature: z.number().min(-1).max(1),
+    tint: z.number().min(-1).max(1)
+  }),
+  /** out = in * 2^stops */
+  z.object({ type: z.literal('exposure'), stops: z.number().min(-4).max(4) }),
   /** Mixes each pixel with its luma: 1 keeps the color, 0 is grayscale. */
   z.object({ type: z.literal('saturation'), amount: z.number().min(0).max(4) }),
+  /** S-curve per channel: > 0 adds contrast, < 0 flattens. In [-1, 1]. */
+  z.object({ type: z.literal('contrast'), amount: z.number().min(-1).max(1) }),
   /** out = in ^ gamma * gain */
   z.object({ type: z.literal('gamma'), gamma: z.number().positive().max(10), gain: z.number() }),
   /** out = in + (1 - luma) * rgb: tints the shadows more than the highlights. */

@@ -1,0 +1,12 @@
+{
+  "id": "bw-matte",
+  "version": 1,
+  "name": "Preto e branco fosco",
+  "description": "Preto e branco com contraste, pretos acinzentados e vinheta discreta.",
+  "operations": [
+    { "type": "saturation", "amount": 0 },
+    { "type": "contrast", "amount": 0.35 },
+    { "type": "fade", "black": 0.08, "white": 0.92 }
+  ],
+  "vignette": { "amount": 0.25, "start": 0.4, "power": 1.6 }
+}

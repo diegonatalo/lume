@@ -1,0 +1,13 @@
+{
+  "id": "film-warm",
+  "version": 1,
+  "name": "Filme quente",
+  "description": "Tons quentes, contraste suave e pretos levemente lavados, como filme revelado.",
+  "operations": [
+    { "type": "white-balance", "temperature": 0.35, "tint": -0.05 },
+    { "type": "saturation", "amount": 0.9 },
+    { "type": "contrast", "amount": 0.25 },
+    { "type": "fade", "black": 0.04, "white": 0.97 }
+  ],
+  "vignette": { "amount": 0.2, "start": 0.45, "power": 1.8 }
+}

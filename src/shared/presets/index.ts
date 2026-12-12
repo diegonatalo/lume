@@ -1,9 +1,18 @@
+import bwMatte from './bw-matte.json'
+import cleanBright from './clean-bright.json'
 import darkAesthetic from './dark-aesthetic.json'
+import filmWarm from './film-warm.json'
 import { presetSchema, type Preset } from './schema'
 
-const builtIn: Preset[] = [presetSchema.parse(darkAesthetic)]
+/** Presets that ship with the app, in the order the picker shows them. */
+export const builtInPresets: readonly Preset[] = [
+  darkAesthetic,
+  filmWarm,
+  bwMatte,
+  cleanBright
+].map((p) => presetSchema.parse(p))
 
-export const presets: readonly Preset[] = builtIn
+export const presets: readonly Preset[] = builtInPresets
 
 export const findPreset = (id: string): Preset | undefined => presets.find((p) => p.id === id)
 
