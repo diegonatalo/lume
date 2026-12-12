@@ -1,12 +1,29 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FolderView, PresetInfo } from '../../shared/ipc'
-import { call } from './lib/api'
+import { call, messageOf } from './lib/api'
 import { FolderScreen } from './components/folder-screen'
 import { StartScreen } from './components/start-screen'
 
 export const App = (): React.JSX.Element => {
   const [folder, setFolder] = useState<FolderView | null>(null)
   const [presets, setPresets] = useState<PresetInfo[]>([])
+  const [launchError, setLaunchError] = useState('')
+
+  // A folder from "Abrir no Lume" (or `lume <pasta>`): at start and from later launches.
+  useEffect(() => {
+    const openLaunched = (): void => {
+      call('folder:launch').then(
+        (view) => {
+          if (!view) return
+          setLaunchError('')
+          setFolder(view)
+        },
+        (error) => setLaunchError(messageOf(error))
+      )
+    }
+    openLaunched()
+    return window.lume.on('folder:launch-requested', openLaunched)
+  }, [])
 
   const reloadPresets = useCallback(async (): Promise<PresetInfo[]> => {
     const list = await call('presets:list').catch(() => [])
@@ -30,6 +47,6 @@ export const App = (): React.JSX.Element => {
       }}
     />
   ) : (
-    <StartScreen onOpen={setFolder} />
+    <StartScreen onOpen={setFolder} launchError={launchError} />
   )
 }

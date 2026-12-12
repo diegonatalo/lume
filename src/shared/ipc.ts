@@ -74,6 +74,11 @@ export const ipcContract = {
   'folder:forget': { input: folderInputSchema, output: {} as RecentFolder[] },
   /** Shows the folder (or an output folder inside it) in the system file manager. */
   'folder:reveal': { input: revealInputSchema, output: undefined as void },
+  /**
+   * The folder the app was launched with ("Abrir no Lume", `lume <pasta>`), once.
+   * Null when there is none.
+   */
+  'folder:launch': { input: none, output: {} as FolderView | null },
   /** Stops watching the open folder (the screen went back to the start). */
   'folder:close': { input: none, output: undefined as void },
   'job:start': { input: jobRequestSchema, output: {} as JobStartResult },
@@ -93,9 +98,16 @@ export type IpcEvents = {
   'job:done': JobSummary
   /** The open folder changed on disk: photos added, removed or replaced. */
   'folder:changed': FolderView
+  /** Another launch asked for a folder: call folder:launch to open it. */
+  'folder:launch-requested': { path: string }
 }
 export type IpcEventName = keyof IpcEvents
-export const ipcEventNames: IpcEventName[] = ['job:progress', 'job:done', 'folder:changed']
+export const ipcEventNames: IpcEventName[] = [
+  'job:progress',
+  'job:done',
+  'folder:changed',
+  'folder:launch-requested'
+]
 
 export type IpcError = { code: string; message: string }
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcError }
