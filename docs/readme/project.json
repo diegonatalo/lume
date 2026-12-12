@@ -1,0 +1,70 @@
+{
+  "name": "Lume",
+  "repo": "lume",
+  "tagline": "Presets de foto aplicados a uma pasta inteira, no seu computador.",
+  "urls": {
+    "demo": "https://github.com/diegonatalo/lume/releases"
+  },
+  "demo_label": "Baixar o app",
+  "stack": [
+    "Electron",
+    {
+      "pkg": "react"
+    },
+    {
+      "pkg": "typescript"
+    },
+    {
+      "pkg": "tailwindcss"
+    },
+    "electron-vite",
+    "sharp (libvips)",
+    "Zod",
+    "Vitest",
+    "Playwright"
+  ],
+  "badges_extra": [
+    {
+      "alt": "Desktop",
+      "label": "app",
+      "message": "desktop",
+      "color": "f2c46d"
+    },
+    {
+      "alt": "Offline",
+      "label": "fotos",
+      "message": "não saem do computador",
+      "color": "2c2c35"
+    }
+  ],
+  "banner": {
+    "chips": 4
+  },
+  "demo": {
+    "note": "",
+    "layout": "stack",
+    "shots": []
+  },
+  "highlights": [
+    {
+      "title": "Seguro por padrão",
+      "desc": "Renderer em sandbox, com isolamento de contexto e sem Node; o preload expõe só uma ponte com IPC tipado e validado com zod."
+    },
+    {
+      "title": "Originais intocadas",
+      "desc": "A edição vai para uma subpasta com o nome do preset; as fotos de origem nunca são alteradas."
+    },
+    {
+      "title": "Testado de verdade",
+      "desc": "Vitest na lógica e Playwright abrindo o app compilado, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux."
+    }
+  ],
+  "features": [
+    {
+      "title": "Base do app",
+      "desc": "Janela Electron com React e Tailwind, IPC tipado e CI no Windows e no Linux. A galeria e os presets chegam na Fase 1."
+    }
+  ],
+  "credits": [],
+  "footer": "Feito com 💛 para editar o feed sem abrir um editor de fotos."
+}

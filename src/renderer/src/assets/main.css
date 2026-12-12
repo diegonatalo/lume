@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink-950: #0d0d10;
+  --color-ink-900: #15151a;
+  --color-ink-800: #1f1f26;
+  --color-ink-700: #2c2c35;
+  --color-ink-500: #8c8c99;
+  --color-ink-300: #b4b4c0;
+  --color-ink-100: #ececf1;
+  --color-glow-400: #f2c46d;
+  --color-glow-300: #f7d896;
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  @apply bg-ink-950 text-ink-100 font-sans antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-glow-400);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,7 @@
+# electron-builder needs a flat node_modules to find and pack the runtime dependencies.
+nodeLinker: hoisted
+allowBuilds:
+  # The Electron binary is downloaded by the postinstall script (install-electron).
+  electron: false
+  electron-winstaller: false
+  esbuild: false

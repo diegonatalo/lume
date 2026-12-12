@@ -1,0 +1,17 @@
+{
+  "bg": "#0d0d10",
+  "card": "#15151a",
+  "border": "#2c2c35",
+  "borderStrong": "#3a3a46",
+  "fg": "#ececf1",
+  "muted": "#b4b4c0",
+  "subtle": "#8c8c99",
+  "accent": "#f2c46d",
+  "accent2": "#f7d896",
+  "onAccent": "#0d0d10",
+  "fontSans": "'Segoe UI Variable','Segoe UI',-apple-system,Helvetica,Arial,sans-serif",
+  "fontMono": "'JetBrains Mono',Menlo,Consolas,monospace",
+  "glow": true,
+  "grid": false,
+  "animations": true
+}
