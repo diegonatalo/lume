@@ -7,8 +7,10 @@ const photo = (name: string, extra: Partial<GalleryPhoto> = {}): GalleryPhoto =>
   size: 1,
   hash: 'a'.repeat(64),
   lumeMark: null,
+  dhash: null,
   duplicateOf: null,
   includedByDefault: true,
+  similarGroup: null,
   ...extra
 })
 

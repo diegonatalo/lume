@@ -23,6 +23,12 @@ test('applies the preset, then a second run redoes nothing', async ({ app, page,
   await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
   await expect(card(page, 'already-edited.jpg').getByText('Já editada')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Incluir already-edited.jpg' })).not.toBeChecked()
+
+  // Similar photos are pointed out but stay selected.
+  await expect(card(page, 'scene.jpg').getByText('Parecida, grupo 1')).toBeVisible()
+  await expect(card(page, 'scene.png').getByText('Parecida, grupo 1')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir scene.png' })).toBeChecked()
+  await expect(card(page, 'outra.png').getByText(/Parecida/)).toHaveCount(0)
   await expectNoA11yViolations(page)
 
   // The duplicate can be included: it is copied, not edited again.
