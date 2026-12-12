@@ -1,0 +1,131 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Locator, Page } from '@playwright/test'
+import { expectNoA11yViolations } from './axe'
+import { expect, launchApp, stubFolderDialog, test } from './fixtures'
+
+const card = (page: Page, name: string): Locator =>
+  page
+    .getByRole('listitem')
+    .filter({ has: page.getByRole('checkbox', { name: `Incluir ${name}` }) })
+
+test('applies the preset, then a second run redoes nothing', async ({ app, page, photoDir }) => {
+  await stubFolderDialog(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+
+  const folderName = photoDir.split(/[\\/]/).at(-1)!
+  await expect(page.getByRole('heading', { level: 1, name: folderName })).toBeFocused()
+  await expect(page).toHaveTitle(`${folderName} · Lume`)
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+
+  // Exact duplicate and an already edited photo: marked and left out.
+  await expect(card(page, 'outra.png').getByText('Duplicada')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
+  await expect(card(page, 'already-edited.jpg').getByText('Já editada')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir already-edited.jpg' })).not.toBeChecked()
+  await expectNoA11yViolations(page)
+
+  // The duplicate can be included: it is copied, not edited again.
+  await page.getByRole('checkbox', { name: 'Incluir outra.png' }).check()
+  await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Pronto' })).toHaveText(
+    'Pronto: 4 fotos editadas e 1 duplicada copiada.'
+  )
+
+  const out = join(photoDir, 'dark-aesthetic')
+  expect(readdirSync(out).sort()).toEqual([
+    '.lume.json',
+    'gradient.jpg',
+    'outra.jpg',
+    'scene-2.jpg',
+    'scene.jpg',
+    'tones.jpg'
+  ])
+  expect(readFileSync(join(out, 'outra.jpg'))).toEqual(readFileSync(join(out, 'gradient.jpg')))
+  const before = Object.fromEntries(
+    readdirSync(out).map((f) => [f, statSync(join(out, f)).mtimeMs])
+  )
+
+  await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Pronto' })).toHaveText(
+    'Pronto: 0 fotos editadas e 5 puladas (já estavam prontas).'
+  )
+  const after = Object.fromEntries(readdirSync(out).map((f) => [f, statSync(join(out, f)).mtimeMs]))
+  expect(after).toEqual(before)
+  await expect(page.getByRole('button', { name: 'Abrir a pasta dark-aesthetic' })).toBeVisible()
+})
+
+test('shows before and after, and the dialog returns the focus', async ({
+  app,
+  page,
+  photoDir
+}) => {
+  await stubFolderDialog(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+
+  const open = page.getByRole('button', { name: 'Ver antes e depois de scene.jpg' })
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'scene.jpg' })
+  await expect(dialog).toBeVisible()
+  for (const name of ['scene.jpg, original', 'scene.jpg com o preset Dark aesthetic']) {
+    const img = dialog.getByRole('img', { name })
+    await expect(img).toBeVisible()
+    // scene.jpg is stored sideways with EXIF orientation 6: the preview is upright.
+    expect(await img.evaluate((el: HTMLImageElement) => el.naturalWidth > el.naturalHeight)).toBe(
+      true
+    )
+  }
+  await expectNoA11yViolations(page)
+
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(open).toBeFocused()
+})
+
+test('asks for another name when the preset folder exists without a manifest', async ({
+  app,
+  page,
+  photoDir
+}) => {
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  mkdirSync(join(photoDir, 'dark-aesthetic'))
+  writeFileSync(join(photoDir, 'dark-aesthetic', 'mine.txt'), 'not from Lume')
+
+  await stubFolderDialog(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Escolha outro nome' })
+  await expect(dialog).toBeVisible()
+  await expectNoA11yViolations(page)
+  const input = dialog.getByRole('textbox', { name: 'Nome da pasta' })
+  await input.fill('../fora')
+  await dialog.getByRole('button', { name: 'Aplicar nessa pasta' }).click()
+  await expect(input).toHaveAttribute('aria-invalid', 'true')
+
+  await input.fill('dark-feed')
+  await dialog.getByRole('button', { name: 'Aplicar nessa pasta' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Pronto' })).toHaveText(
+    'Pronto: 4 fotos editadas.'
+  )
+  expect(readdirSync(join(photoDir, 'dark-aesthetic'))).toEqual(['mine.txt'])
+  expect(readdirSync(join(photoDir, 'dark-feed'))).toContain('scene-2.jpg')
+})
+
+test('remembers the folder in the recent list', async ({ app, page, photoDir, userDataDir }) => {
+  await stubFolderDialog(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await expect(page.getByText('6 fotos', { exact: false })).toBeVisible()
+  await app.close()
+
+  const again = await launchApp(userDataDir)
+  const next = await again.firstWindow()
+  const folderName = photoDir.split(/[\\/]/).at(-1)!
+  await expect(next.getByRole('heading', { name: 'Pastas recentes' })).toBeVisible()
+  await next
+    .getByRole('button', { name: new RegExp(folderName) })
+    .first()
+    .click()
+  await expect(next.getByRole('heading', { level: 1, name: folderName })).toBeVisible()
+  await again.close()
+})

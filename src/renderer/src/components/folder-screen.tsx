@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GalleryPhoto } from '../../../shared/gallery'
+import type { FolderView, PresetSummary } from '../../../shared/ipc'
+import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
+import { call, messageOf } from '../lib/api'
+import { defaultSelection, selectedEdited, selectedInOrder, toggle } from '../lib/selection'
+import { countLabel, summaryText } from '../lib/summary'
+import { Button } from './button'
+import { CompareDialog } from './compare-dialog'
+import { Gallery } from './gallery'
+import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
+
+type Props = { folder: FolderView; presets: PresetSummary[]; onClose: () => void }
+
+type RunningJob = { id: string; total: number; done: number }
+
+type Dialog =
+  | { kind: 'compare'; photo: GalleryPhoto }
+  | { kind: 'preset-changed'; result: Extract<JobStartResult, { kind: 'preset-changed' }> }
+  | { kind: 'output-taken'; outputName: string }
+
+export const FolderScreen = ({ folder, presets, onClose }: Props): React.JSX.Element => {
+  const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
+  const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
+  const [starting, setStarting] = useState(false)
+  const [job, setJob] = useState<RunningJob | null>(null)
+  const [summary, setSummary] = useState<JobSummary | null>(null)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const applyButton = useRef<HTMLButtonElement>(null)
+  const jobId = useRef<string | null>(null)
+  // A run with nothing to do can finish before `job:start` answers.
+  const earlyDone = useRef(new Map<string, JobSummary>())
+
+  const preset = presets.find((p) => p.id === presetId)
+  const busy = starting || job !== null || folder.running
+
+  useEffect(() => {
+    document.title = `${folder.name} · Lume`
+    heading.current?.focus()
+  }, [folder.name])
+
+  const finish = useCallback((done: JobSummary) => {
+    const focusWasLost = document.activeElement === document.body || document.activeElement === null
+    jobId.current = null
+    setJob(null)
+    setSummary(done)
+    setStatus(summaryText(done))
+    // The cancel button is gone: keep the focus on the page.
+    if (focusWasLost || document.activeElement?.id === 'cancel-job') applyButton.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const offProgress = window.lume.on('job:progress', (progress) => {
+      if (progress.jobId !== jobId.current) return
+      setJob({ id: progress.jobId, total: progress.total, done: progress.done })
+    })
+    const offDone = window.lume.on('job:done', (done) => {
+      if (done.jobId === jobId.current) finish(done)
+      else earlyDone.current.set(done.jobId, done)
+    })
+    return () => {
+      offProgress()
+      offDone()
+    }
+  }, [finish])
+
+  const start = async (extra: { choice?: JobChoice; outputName?: string } = {}): Promise<void> => {
+    if (busy) return
+    setDialog(null)
+    setError('')
+    const include = selectedInOrder(folder.photos, selection)
+    if (include.length === 0) {
+      setError('Selecione ao menos uma foto.')
+      return
+    }
+    setStarting(true)
+    setSummary(null)
+    setStatus('Preparando…')
+    try {
+      const result = await call('job:start', { folder: folder.path, presetId, include, ...extra })
+      if (result.kind === 'started') {
+        jobId.current = result.jobId
+        setJob({ id: result.jobId, total: result.total, done: 0 })
+        setStatus(
+          result.total > 0
+            ? `Aplicando ${preset?.name ?? 'o preset'} em ${result.total} ${result.total === 1 ? 'foto' : 'fotos'}…`
+            : 'Conferindo…'
+        )
+        const done = earlyDone.current.get(result.jobId)
+        if (done) finish(done)
+      } else {
+        setStatus('')
+        setDialog(
+          result.kind === 'preset-changed'
+            ? { kind: 'preset-changed', result }
+            : { kind: 'output-taken', outputName: result.outputName }
+        )
+      }
+    } catch (e) {
+      setStatus('')
+      setError(messageOf(e))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  const cancel = async (): Promise<void> => {
+    if (!job) return
+    setStatus('Cancelando… as fotos em andamento terminam primeiro.')
+    try {
+      await call('job:cancel', { jobId: job.id })
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const reveal = async (): Promise<void> => {
+    if (!summary) return
+    try {
+      await call('folder:reveal', { path: folder.path, subfolder: summary.outputName })
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
+  const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
+  const edited = selectedEdited(folder.photos, selection)
+
+  return (
+    <div className="flex h-screen flex-col">
+      <header className="border-ink-700 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-6 py-3">
+        <Button variant="ghost" onClick={onClose} aria-disabled={busy}>
+          ← Pastas
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="truncate text-xl font-semibold"
+            title={folder.path}
+          >
+            {folder.name}
+          </h1>
+          <p className="text-ink-300 text-sm">{countLabel(folder.photos.length, selection.size)}</p>
+        </div>
+      </header>
+
+      <section aria-label="Aplicar preset" className="flex flex-col gap-3 px-6 py-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            Preset
+            <select
+              value={presetId}
+              onChange={(event) => setPresetId(event.target.value)}
+              className="bg-ink-900 border-ink-500 rounded-lg border px-3 py-2"
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button onClick={() => setSelection(new Set(folder.photos.map((p) => p.name)))}>
+            Marcar todas
+          </Button>
+          <Button onClick={() => setSelection(new Set())}>Desmarcar todas</Button>
+          <Button ref={applyButton} variant="primary" aria-disabled={busy} onClick={() => start()}>
+            {busy ? 'Aplicando…' : 'Aplicar'}
+          </Button>
+          {job && (
+            <Button id="cancel-job" variant="ghost" onClick={cancel}>
+              Cancelar
+            </Button>
+          )}
+        </div>
+        {preset && <p className="text-ink-300 text-sm">{preset.description}</p>}
+
+        {job && job.total > 0 && (
+          <div className="flex items-center gap-3">
+            <progress
+              value={job.done}
+              max={job.total}
+              aria-label="Progresso da aplicação"
+              className="accent-glow-400 h-2 w-64"
+            />
+            <span className="text-ink-300 text-sm tabular-nums">
+              {job.done} de {job.total}
+            </span>
+          </div>
+        )}
+
+        <div role="status" className="text-sm">
+          {status}
+          {edited > 0 && !job && (
+            <span className="mt-1 block text-amber-200">
+              {edited === 1
+                ? '1 foto selecionada já foi editada'
+                : `${edited} fotos selecionadas já foram editadas`}{' '}
+              pelo Lume: o efeito vai se somar à edição anterior.
+            </span>
+          )}
+        </div>
+        <div role="alert" className="text-sm text-red-300">
+          {error}
+        </div>
+        {summary && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={reveal}>Abrir a pasta {summary.outputName}</Button>
+            {summary.failed.length > 0 && (
+              <details className="text-sm">
+                <summary className="cursor-pointer">Ver as fotos com erro</summary>
+                <ul className="text-ink-300 mt-1 list-disc pl-5">
+                  {summary.failed.map((f) => (
+                    <li key={f.name}>
+                      {f.name}: {f.message}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
+      </section>
+
+      {folder.photos.length === 0 ? (
+        <p className="text-ink-300 px-6">
+          Nenhuma foto nesta pasta. O Lume lê JPEG, PNG, WebP e AVIF que estejam direto na pasta
+          (não nas subpastas).
+        </p>
+      ) : (
+        <Gallery
+          photos={folder.photos}
+          selection={selection}
+          onToggle={onToggle}
+          onCompare={onCompare}
+        />
+      )}
+
+      {dialog?.kind === 'compare' && preset && (
+        <CompareDialog
+          photo={dialog.photo}
+          presetId={preset.id}
+          presetName={preset.name}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'preset-changed' && preset && (
+        <PresetChangedDialog
+          presetName={preset.name}
+          currentVersion={preset.version}
+          previousVersions={dialog.result.previousVersions}
+          newFolderName={dialog.result.newFolderName}
+          onRedoAll={() => start({ choice: 'redo-all' })}
+          onNewFolder={() => start({ choice: 'new-folder' })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'output-taken' && (
+        <OutputTakenDialog
+          outputName={dialog.outputName}
+          onSubmit={(outputName) => start({ outputName })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+    </div>
+  )
+}
