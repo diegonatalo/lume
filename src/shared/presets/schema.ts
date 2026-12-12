@@ -1,0 +1,46 @@
+import { z } from 'zod'
+
+/**
+ * A preset is data: a chain of per-pixel color operations (compiled into a 3D
+ * LUT) plus an optional vignette, which depends on the pixel position and is
+ * applied after the LUT.
+ */
+
+const rgb = z.tuple([z.number(), z.number(), z.number()])
+
+export const operationSchema = z.discriminatedUnion('type', [
+  /** Mixes each pixel with its luma: 1 keeps the color, 0 is grayscale. */
+  z.object({ type: z.literal('saturation'), amount: z.number().min(0).max(4) }),
+  /** out = in ^ gamma * gain */
+  z.object({ type: z.literal('gamma'), gamma: z.number().positive().max(10), gain: z.number() }),
+  /** out = in + (1 - luma) * rgb: tints the shadows more than the highlights. */
+  z.object({ type: z.literal('shadow-tint'), rgb }),
+  /** out = black + in * (white - black): lifted blacks, contained whites. */
+  z.object({ type: z.literal('fade'), black: z.number(), white: z.number() })
+])
+
+export const vignetteSchema = z.object({
+  /** Darkening at the radius where the falloff reaches 1. */
+  amount: z.number().min(0).max(1),
+  /** Normalized radius (0 at the center, 1 at the middle of each edge) where it starts. */
+  start: z.number().min(0),
+  power: z.number().positive()
+})
+
+export const presetIdSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'kebab-case')
+  .max(48)
+
+export const presetSchema = z.object({
+  id: presetIdSchema,
+  version: z.number().int().positive(),
+  name: z.string().min(1).max(60),
+  description: z.string().max(200),
+  operations: z.array(operationSchema).max(32),
+  vignette: vignetteSchema.optional()
+})
+
+export type Operation = z.infer<typeof operationSchema>
+export type Vignette = z.infer<typeof vignetteSchema>
+export type Preset = z.infer<typeof presetSchema>

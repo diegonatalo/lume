@@ -10,3 +10,4 @@ src/**/fixtures
 docs/assets
 LICENSE
 docs/readme
+src/main/fixtures

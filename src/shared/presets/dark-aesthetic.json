@@ -1,0 +1,13 @@
+{
+  "id": "dark-aesthetic",
+  "version": 1,
+  "name": "Dark aesthetic",
+  "description": "Menos saturação, subexposto, sombras frias, pretos levantados e vinheta leve.",
+  "operations": [
+    { "type": "saturation", "amount": 0.55 },
+    { "type": "gamma", "gamma": 1.35, "gain": 0.82 },
+    { "type": "shadow-tint", "rgb": [-0.02, 0.01, 0.025] },
+    { "type": "fade", "black": 0.07, "white": 0.86 }
+  ],
+  "vignette": { "amount": 0.35, "start": 0.35, "power": 1.6 }
+}

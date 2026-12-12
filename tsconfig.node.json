@@ -9,7 +9,7 @@
     "src/shared/**/*",
     "e2e/**/*",
     
-    "scripts/**/*.ts"
+    "scripts/**/*.mts"
   ],
 
   "compilerOptions": {
