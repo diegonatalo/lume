@@ -9,9 +9,9 @@ const cwd = resolve('/trabalho')
 
 describe('pathFromArgv', () => {
   it('reads the first argument after the executable when packaged', () => {
-    expect(pathFromArgv(['C:/Lume/lume.exe', 'D:/Fotos/praia'], false, cwd)).toBe(
-      resolve('D:/Fotos/praia')
-    )
+    // Absolute on any system: D:/... would be relative on Linux.
+    const folder = resolve(tmpdir(), 'Fotos', 'praia')
+    expect(pathFromArgv(['/opt/Lume/lume', folder], false, cwd)).toBe(folder)
   })
 
   it('skips the script when running through electron', () => {
