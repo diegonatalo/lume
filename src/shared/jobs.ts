@@ -28,6 +28,14 @@ export type JobProgress = {
   current: string | null
 }
 
+/** A run in progress, for a screen that opens in the middle of it. */
+export type RunningJob = {
+  id: string
+  done: number
+  /** 0 while the run is still being planned. */
+  total: number
+}
+
 export type JobFailure = { name: string; message: string }
 
 export type JobSummary = {

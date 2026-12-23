@@ -21,12 +21,12 @@ import { PresetEditor } from './preset-editor'
 type Props = {
   folder: FolderView
   presets: PresetInfo[]
+  /** Runs finished since the app opened, even with this screen closed. */
+  finishedJobs: React.RefObject<Map<string, JobSummary>>
   /** Reloads the preset list after a change (import, save, delete). */
   onPresetsChanged: () => Promise<PresetInfo[]>
   onClose: () => void
 }
-
-type RunningJob = { id: string; total: number; done: number }
 
 type Dialog =
   | { kind: 'compare'; photo: GalleryPhoto }
@@ -36,6 +36,7 @@ type Dialog =
 export const FolderScreen = ({
   folder,
   presets,
+  finishedJobs,
   onPresetsChanged,
   onClose
 }: Props): React.JSX.Element => {
@@ -45,22 +46,21 @@ export const FolderScreen = ({
   const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
-  const [job, setJob] = useState<RunningJob | null>(null)
+  const [job, setJob] = useState(folder.job)
   const [summary, setSummary] = useState<JobSummary | null>(null)
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState(folder.job ? 'Aplicação em andamento nesta pasta…' : '')
   const [error, setError] = useState('')
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [editing, setEditing] = useState(false)
   const editButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const applyButton = useRef<HTMLButtonElement>(null)
-  const jobId = useRef<string | null>(null)
-  // A run with nothing to do can finish before `job:start` answers.
-  const earlyDone = useRef(new Map<string, JobSummary>())
+  // Opened in the middle of a run (left for another folder and came back): follows it.
+  const jobId = useRef(folder.job?.id ?? null)
 
   // The list may arrive after the screen: fall back to the first preset.
   const preset = presets.find((p) => p.id === presetId) ?? presets[0]
-  const busy = starting || job !== null || folder.running
+  const busy = starting || job !== null
 
   useEffect(() => {
     if (editing) return
@@ -100,13 +100,15 @@ export const FolderScreen = ({
     })
     const offDone = window.lume.on('job:done', (done) => {
       if (done.jobId === jobId.current) finish(done)
-      else earlyDone.current.set(done.jobId, done)
     })
+    // It may have finished between the folder being read and this screen listening.
+    const early = jobId.current ? finishedJobs.current.get(jobId.current) : undefined
+    if (early) finish(early)
     return () => {
       offProgress()
       offDone()
     }
-  }, [finish])
+  }, [finish, finishedJobs])
 
   const start = async (extra: { choice?: JobChoice; outputName?: string } = {}): Promise<void> => {
     if (busy) return
@@ -136,7 +138,8 @@ export const FolderScreen = ({
             ? `Aplicando ${preset?.name ?? 'o preset'} em ${result.total} ${result.total === 1 ? 'foto' : 'fotos'}…`
             : 'Conferindo…'
         )
-        const done = earlyDone.current.get(result.jobId)
+        // A run with nothing to do can finish before `job:start` answers.
+        const done = finishedJobs.current.get(result.jobId)
         if (done) finish(done)
       } else {
         setStatus('')
