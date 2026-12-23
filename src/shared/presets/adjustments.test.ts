@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalJson, presetParams, presets } from '.'
+import edges from '../../../src-tauri/fixtures/slider-edges.json'
+import { presets } from '.'
 import { fromAdjustments, NEUTRAL, SLIDERS, toAdjustments } from './adjustments'
-import { presetSchema } from './schema'
 
 describe('adjustments', () => {
   it.each(presets.map((p) => p.id))('%s opens in the editor and saves back unchanged', (id) => {
     const preset = presets.find((p) => p.id === id)!
     const adjustments = toAdjustments(preset)
     expect(adjustments).not.toBeNull()
-    const back = { ...preset, ...fromAdjustments(adjustments!) }
-    expect(canonicalJson(presetParams(back))).toBe(canonicalJson(presetParams(preset)))
+    expect({ ...preset, ...fromAdjustments(adjustments!) }).toEqual(preset)
   })
 
   it('neutral sliders give no operations and no vignette', () => {
@@ -35,13 +34,14 @@ describe('adjustments', () => {
     ).toBeNull()
   })
 
-  it('slider ranges always produce valid presets', () => {
-    for (const edge of ['min', 'max'] as const) {
+  /** The app checks that these are valid presets (`src-tauri/src/presets.rs`). */
+  it('slider ranges make the presets the app was tested with', () => {
+    const made = (['min', 'max'] as const).map((edge) => {
       const a = { ...NEUTRAL }
       for (const s of SLIDERS) a[s.key] = s[edge]
-      const preset = { id: 'x', version: 1, name: 'x', description: '', ...fromAdjustments(a) }
-      expect(presetSchema.safeParse(preset).success).toBe(true)
-    }
+      return fromAdjustments(a)
+    })
+    expect(made).toEqual(edges)
   })
 
   it('every slider starts inside its range', () => {

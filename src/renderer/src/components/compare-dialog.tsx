@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
+import type { PresetInfo } from '../../../shared/ipc'
+import { afterUrl, beforeUrl } from '../lib/images'
 import { Modal } from './modal'
 
-type Props = { photo: GalleryPhoto; presetId: string; presetName: string; onClose: () => void }
+type Props = { photo: GalleryPhoto; preset: PresetInfo; onClose: () => void }
 
 const Side = ({
   label,
@@ -36,19 +38,14 @@ const Side = ({
   )
 }
 
-export const CompareDialog = ({
-  photo,
-  presetId,
-  presetName,
-  onClose
-}: Props): React.JSX.Element => (
+export const CompareDialog = ({ photo, preset, onClose }: Props): React.JSX.Element => (
   <Modal title={photo.name} onClose={onClose} wide>
     <div className="flex flex-col gap-4 md:flex-row">
-      <Side label="Antes" src={`lume://before/${photo.hash}`} alt={`${photo.name}, original`} />
+      <Side label="Antes" src={beforeUrl(photo.hash)} alt={`${photo.name}, original`} />
       <Side
-        label={`Depois (${presetName})`}
-        src={`lume://after/${photo.hash}/${presetId}`}
-        alt={`${photo.name} com o preset ${presetName}`}
+        label={`Depois (${preset.name})`}
+        src={afterUrl(photo.hash, preset)}
+        alt={`${photo.name} com o preset ${preset.name}`}
       />
     </div>
   </Modal>

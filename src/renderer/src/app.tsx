@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FolderView, PresetInfo } from '../../shared/ipc'
 import type { JobSummary } from '../../shared/jobs'
+import { useZoom } from './hooks/use-zoom'
 import { call, messageOf } from './lib/api'
+import { on } from './lib/events'
+import { launchedFolder } from './lib/folders'
 import { FolderScreen } from './components/folder-screen'
 import { StartScreen } from './components/start-screen'
 
@@ -12,15 +15,14 @@ export const App = (): React.JSX.Element => {
   // Kept here because a run can finish while no folder screen is listening to it.
   const finishedJobs = useRef(new Map<string, JobSummary>())
 
-  useEffect(
-    () => window.lume.on('job:done', (done) => finishedJobs.current.set(done.jobId, done)),
-    []
-  )
+  useZoom()
+
+  useEffect(() => on('job:done', (done) => finishedJobs.current.set(done.jobId, done)), [])
 
   // A folder from "Abrir no Lume" (or `lume <pasta>`): at start and from later launches.
   useEffect(() => {
     const openLaunched = (): void => {
-      call('folder:launch').then(
+      launchedFolder().then(
         (view) => {
           if (!view) return
           setLaunchError('')
@@ -30,17 +32,17 @@ export const App = (): React.JSX.Element => {
       )
     }
     openLaunched()
-    return window.lume.on('folder:launch-requested', openLaunched)
+    return on('folder:launch-requested', openLaunched)
   }, [])
 
   const reloadPresets = useCallback(async (): Promise<PresetInfo[]> => {
-    const list = await call('presets:list').catch(() => [])
+    const list = await call('presets_list').catch(() => [])
     setPresets(list)
     return list
   }, [])
 
   useEffect(() => {
-    call('presets:list').then(setPresets, () => setPresets([]))
+    call('presets_list').then(setPresets, () => setPresets([]))
   }, [])
 
   return folder ? (
@@ -51,7 +53,7 @@ export const App = (): React.JSX.Element => {
       finishedJobs={finishedJobs}
       onPresetsChanged={reloadPresets}
       onClose={() => {
-        call('folder:close').catch(() => {})
+        call('folder_close').catch(() => {})
         setFolder(null)
       }}
     />

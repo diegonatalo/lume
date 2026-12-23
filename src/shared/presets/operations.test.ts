@@ -1,52 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { canonicalJson, findPreset, presetMark, presetParams, presets } from '.'
-import { presetSchema } from './schema'
+import { findPreset } from '.'
 import { applyOperation, colorTransform } from './operations'
-
-describe('built-in presets', () => {
-  it('have unique ids and valid definitions', () => {
-    const ids = presets.map((p) => p.id)
-    expect(new Set(ids).size).toBe(ids.length)
-    for (const preset of presets) expect(presetSchema.safeParse(preset).success).toBe(true)
-  })
-
-  it('ship four looks, dark-aesthetic first', () => {
-    expect(presets.map((p) => p.id)).toEqual([
-      'dark-aesthetic',
-      'film-warm',
-      'bw-matte',
-      'clean-bright'
-    ])
-  })
-
-  it('include dark-aesthetic v1', () => {
-    expect(findPreset('dark-aesthetic')).toMatchObject({ id: 'dark-aesthetic', version: 1 })
-    expect(findPreset('nope')).toBeUndefined()
-  })
-})
-
-describe('presetMark', () => {
-  it('names the preset and its version', () => {
-    expect(presetMark({ id: 'dark-aesthetic', version: 2 })).toBe('lume:dark-aesthetic@v2')
-  })
-})
-
-describe('canonicalJson', () => {
-  it('ignores key order and undefined values', () => {
-    expect(canonicalJson({ b: 1, a: [1, { d: 2, c: undefined }] })).toBe(
-      canonicalJson({ a: [1, { d: 2 }], b: 1 })
-    )
-    expect(canonicalJson({ b: 1, a: 2 })).toBe('{"a":2,"b":1}')
-  })
-
-  it('changes when a parameter changes, not when the name does', () => {
-    const preset = findPreset('dark-aesthetic')!
-    const renamed = { ...preset, name: 'Other' }
-    const tweaked = { ...preset, vignette: { ...preset.vignette!, amount: 0.4 } }
-    expect(canonicalJson(presetParams(renamed))).toBe(canonicalJson(presetParams(preset)))
-    expect(canonicalJson(presetParams(tweaked))).not.toBe(canonicalJson(presetParams(preset)))
-  })
-})
 
 describe('operations', () => {
   it('neutral settings leave the color untouched', () => {

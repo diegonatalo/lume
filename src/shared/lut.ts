@@ -148,23 +148,3 @@ export const levelTables = (size: number): { node: Int32Array; frac: Float64Arra
   }
   return { node, frac }
 }
-
-/**
- * Runs the LUT over packed 8-bit RGB pixels and returns float RGB in the
- * LUT's range (not clipped), ready for position-dependent effects.
- */
-export const applyLut = (lut: Lut3d, rgb: Uint8Array | Uint8ClampedArray): Float32Array => {
-  const { node, frac } = levelTables(lut.size)
-  const out = new Float32Array(rgb.length)
-  const px: Rgb = [0, 0, 0]
-  for (let i = 0; i < rgb.length; i += 3) {
-    const r = rgb[i]
-    const g = rgb[i + 1]
-    const b = rgb[i + 2]
-    interpolate(lut, node[r], node[g], node[b], frac[r], frac[g], frac[b], px)
-    out[i] = px[0]
-    out[i + 1] = px[1]
-    out[i + 2] = px[2]
-  }
-  return out
-}

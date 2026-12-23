@@ -3,6 +3,8 @@ import type { GalleryPhoto } from '../../../shared/gallery'
 import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
 import { call, messageOf } from '../lib/api'
+import { on } from '../lib/events'
+import { toFolderView } from '../lib/folders'
 import {
   defaultSelection,
   describeFolderChange,
@@ -82,8 +84,9 @@ export const FolderScreen = ({
   }, [])
 
   useEffect(() => {
-    return window.lume.on('folder:changed', (view) => {
-      if (view.path !== folder.path) return
+    return on('folder:changed', (changed) => {
+      if (changed.path !== folder.path) return
+      const view = toFolderView(changed)
       const before = photosRef.current
       photosRef.current = view.photos
       setPhotos(view.photos)
@@ -94,11 +97,11 @@ export const FolderScreen = ({
   }, [folder.path])
 
   useEffect(() => {
-    const offProgress = window.lume.on('job:progress', (progress) => {
+    const offProgress = on('job:progress', (progress) => {
       if (progress.jobId !== jobId.current) return
       setJob({ id: progress.jobId, total: progress.total, done: progress.done })
     })
-    const offDone = window.lume.on('job:done', (done) => {
+    const offDone = on('job:done', (done) => {
       if (done.jobId === jobId.current) finish(done)
     })
     // It may have finished between the folder being read and this screen listening.
@@ -124,7 +127,7 @@ export const FolderScreen = ({
     setStatus('Preparando…')
     try {
       if (!preset) return
-      const result = await call('job:start', {
+      const result = await call('job_start', {
         folder: folder.path,
         presetId: preset.id,
         include,
@@ -161,7 +164,7 @@ export const FolderScreen = ({
     if (!job) return
     setStatus('Cancelando… as fotos em andamento terminam primeiro.')
     try {
-      await call('job:cancel', { jobId: job.id })
+      await call('job_cancel', { jobId: job.id })
     } catch (e) {
       setError(messageOf(e))
     }
@@ -170,7 +173,7 @@ export const FolderScreen = ({
   const reveal = async (): Promise<void> => {
     if (!summary) return
     try {
-      await call('folder:reveal', { path: folder.path, subfolder: summary.outputName })
+      await call('folder_reveal', { path: folder.path, subfolder: summary.outputName })
     } catch (e) {
       setError(messageOf(e))
     }
@@ -179,7 +182,7 @@ export const FolderScreen = ({
   const importCube = async (): Promise<void> => {
     setError('')
     try {
-      const imported = await call('presets:import-cube')
+      const imported = await call('presets_import_cube')
       if (!imported) return
       await onPresetsChanged()
       setPresetId(imported.id)
@@ -352,12 +355,7 @@ export const FolderScreen = ({
       )}
 
       {dialog?.kind === 'compare' && preset && (
-        <CompareDialog
-          photo={dialog.photo}
-          presetId={preset.id}
-          presetName={preset.name}
-          onClose={() => setDialog(null)}
-        />
+        <CompareDialog photo={dialog.photo} preset={preset} onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === 'preset-changed' && preset && (
         <PresetChangedDialog

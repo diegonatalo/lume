@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyLut, compileLut, sampleLut } from './lut'
+import { compileLut, sampleLut } from './lut'
 import { colorTransform, type Rgb } from './presets/operations'
 import { findPreset, presets } from './presets'
 
@@ -89,19 +89,19 @@ describe('LUT precision of the built-in presets', () => {
         for (let k = 0; k < 6; k++)
           samples.push(Math.floor(next() * 256), Math.floor(next() * 256), v)
       }
-      const pixels = Uint8Array.from(samples)
-      const got = applyLut(lut, pixels)
       let sum = 0
       let max = 0
-      for (let i = 0; i < pixels.length; i += 3) {
-        const want = transform([pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255])
+      for (let i = 0; i < samples.length; i += 3) {
+        const c = samples.slice(i, i + 3).map((v) => v / 255) as Rgb
+        const got = sampleLut(lut, ...c)
+        const want = transform(c)
         for (let k = 0; k < 3; k++) {
-          const err = Math.abs(got[i + k] - want[k]) * 255
+          const err = Math.abs(got[k] - want[k]) * 255
           sum += err
           max = Math.max(max, err)
         }
       }
-      const mean = sum / pixels.length
+      const mean = sum / samples.length
       // In 8-bit levels: far below the 1/255 the fidelity test allows.
       expect(mean).toBeLessThan(0.02)
       expect(max).toBeLessThan(0.25)

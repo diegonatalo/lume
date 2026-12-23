@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import { cn } from '../lib/cn'
+import { thumbUrl } from '../lib/images'
 
 type Props = {
   photo: GalleryPhoto
@@ -37,7 +38,7 @@ export const PhotoCard = memo(function PhotoCard({
         className="bg-ink-800 block aspect-square w-full overflow-hidden"
       >
         <img
-          src={`lume://thumb/${photo.hash}`}
+          src={thumbUrl(photo.hash)}
           alt=""
           loading="lazy"
           decoding="async"

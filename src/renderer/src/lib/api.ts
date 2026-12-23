@@ -1,4 +1,5 @@
-import type { IpcChannel, IpcInput, IpcOutput } from '../../../shared/ipc'
+import { invoke } from '@tauri-apps/api/core'
+import type { LumeCommands } from '../../../shared/ipc'
 
 export class ApiError extends Error {
   constructor(
@@ -9,14 +10,20 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the main process and unwraps the result; errors become `ApiError` with a message for the user. */
-export const call = async <C extends IpcChannel>(
-  channel: C,
-  ...input: IpcInput<C> extends undefined ? [] : [IpcInput<C>]
-): Promise<IpcOutput<C>> => {
-  const result = await window.lume.invoke(channel, ...input)
-  if (!result.ok) throw new ApiError(result.error.code, result.error.message)
-  return result.data
+type Input<C extends keyof LumeCommands> = LumeCommands[C]['input']
+
+/** Calls the app; its errors become `ApiError` with a message for the user. */
+export const call = async <C extends keyof LumeCommands>(
+  command: C,
+  ...[input]: Input<C> extends undefined ? [] : [Input<C>]
+): Promise<LumeCommands[C]['output']> => {
+  try {
+    return await invoke(command, { input })
+  } catch (error) {
+    const { code, message } = (error ?? {}) as Partial<ApiError>
+    if (!code || !message) throw error
+    throw new ApiError(code, message)
+  }
 }
 
 export const messageOf = (error: unknown): string =>

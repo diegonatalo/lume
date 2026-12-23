@@ -1,30 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import { applyLut, compileLut } from './lut'
-import { findPreset } from './presets'
-import { colorTransform } from './presets/operations'
+import { compileLut } from './lut'
 import { processPixels } from './process'
-import { finishPixels } from './vignette'
+
+const run = (
+  levels: [number, number, number],
+  vignette?: Parameters<typeof processPixels>[4]
+): Uint8Array =>
+  processPixels(
+    compileLut(() => levels, 2),
+    new Uint8Array(5 * 5 * 3),
+    5,
+    5,
+    vignette
+  )
 
 describe('processPixels', () => {
-  it('matches applyLut followed by finishPixels exactly', () => {
-    const preset = findPreset('dark-aesthetic')!
-    const lut = compileLut(colorTransform(preset.operations))
-    const width = 37
-    const height = 23
-    const rgb = new Uint8Array(width * height * 3)
-    for (let i = 0; i < rgb.length; i++) rgb[i] = (i * 97 + (i >> 3) * 31) & 255
-    const twoPass = finishPixels(applyLut(lut, rgb), width, height, preset.vignette)
-    expect(processPixels(lut, rgb, width, height, preset.vignette)).toEqual(twoPass)
+  it('clips and truncates like numpy astype(uint8)', () => {
+    expect([...run([-0.2, 0.5, 1.3]).slice(0, 3)]).toEqual([0, 127, 255])
+    expect([...run([0.999, 0.0039, 0.00393]).slice(0, 3)]).toEqual([254, 0, 1])
+  })
+
+  it('darkens the corners when a vignette is given', () => {
+    const out = run([0.5, 0.5, 0.5], { amount: 0.35, start: 0.35, power: 1.6 })
+    const center = (2 * 5 + 2) * 3
+    expect(out[center]).toBe(127)
+    expect(out[0]).toBeLessThan(out[center])
   })
 
   it('rejects a buffer of the wrong size', () => {
-    expect(() =>
-      processPixels(
-        compileLut((c) => c, 2),
-        new Uint8Array(4),
-        1,
-        1
-      )
-    ).toThrow()
+    const lut = compileLut((c) => c, 2)
+    expect(() => processPixels(lut, new Uint8Array(4), 1, 1)).toThrow()
   })
 })
