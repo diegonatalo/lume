@@ -1,0 +1,85 @@
+[
+ {
+  "operations": [
+   {
+    "type": "white-balance",
+    "temperature": -1,
+    "tint": -1
+   },
+   {
+    "type": "exposure",
+    "stops": -2
+   },
+   {
+    "type": "saturation",
+    "amount": 0
+   },
+   {
+    "type": "contrast",
+    "amount": -1
+   },
+   {
+    "type": "gamma",
+    "gamma": 0.5,
+    "gain": 0.5
+   },
+   {
+    "type": "shadow-tint",
+    "rgb": [
+     -0.1,
+     -0.1,
+     -0.1
+    ]
+   },
+   {
+    "type": "fade",
+    "black": 0,
+    "white": 0.7
+   }
+  ]
+ },
+ {
+  "operations": [
+   {
+    "type": "white-balance",
+    "temperature": 1,
+    "tint": 1
+   },
+   {
+    "type": "exposure",
+    "stops": 2
+   },
+   {
+    "type": "saturation",
+    "amount": 2
+   },
+   {
+    "type": "contrast",
+    "amount": 1
+   },
+   {
+    "type": "gamma",
+    "gamma": 2,
+    "gain": 1.5
+   },
+   {
+    "type": "shadow-tint",
+    "rgb": [
+     0.1,
+     0.1,
+     0.1
+    ]
+   },
+   {
+    "type": "fade",
+    "black": 0.3,
+    "white": 1
+   }
+  ],
+  "vignette": {
+   "amount": 1,
+   "start": 1.2,
+   "power": 4
+  }
+ }
+]

@@ -1,0 +1,980 @@
+//! A run applies one preset to photos of one folder, in parallel. Every file
+//! is written to a `.tmp` and renamed, and the manifest records each photo as
+//! it is done: closing the app halfway loses nothing.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::macros::format_description;
+
+use crate::color::Compiled;
+use crate::error::{AppError, AppResult};
+use crate::files::{tmp_path, write_atomic};
+use crate::manifest::{Manifest, ManifestEntry};
+use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
+use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
+use crate::presets::Preset;
+use crate::scan::ScannedPhoto;
+use crate::vips::ImageError;
+
+/// Attempts to save the manifest at the end of a run, when the last write failed.
+const MANIFEST_RETRIES: u32 = 5;
+const MANIFEST_RETRY_AFTER: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum JobChoice {
+    RedoAll,
+    NewFolder,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobRequest {
+    pub folder: String,
+    pub preset_id: String,
+    /// Names of the photos to apply the preset to, in gallery order.
+    pub include: Vec<String>,
+    /// Answer to a previous `preset-changed`.
+    pub choice: Option<JobChoice>,
+    /// Output folder name the person typed after `output-taken`.
+    pub output_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum JobStart {
+    Started {
+        job_id: String,
+        output_name: String,
+        total: usize,
+        skipped: usize,
+    },
+    /// The output folder holds results of another version of the preset.
+    PresetChanged {
+        previous_versions: Vec<u64>,
+        new_folder_name: String,
+    },
+    /// A folder with that name exists and was not made by Lume (or belongs to another preset).
+    OutputTaken {
+        output_name: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgress {
+    pub job_id: String,
+    pub done: usize,
+    pub total: usize,
+    /// Photo just finished.
+    pub current: String,
+}
+
+/// A run in progress, for a screen that opens in the middle of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RunningJob {
+    pub id: String,
+    pub done: usize,
+    /// 0 while the run is still being planned.
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobFailure {
+    pub name: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobSummary {
+    pub job_id: String,
+    pub folder: PathBuf,
+    pub output_name: String,
+    /// Edited now.
+    pub rendered: usize,
+    /// Exact duplicates: the edit was copied, not redone.
+    pub copied: usize,
+    /// Already done in an earlier run with the same original and preset version.
+    pub skipped: usize,
+    pub failed: Vec<JobFailure>,
+    pub canceled: bool,
+    /// Left undone because of the cancel.
+    pub remaining: usize,
+}
+
+pub enum JobEvent {
+    Progress(JobProgress),
+    Done(JobSummary),
+}
+
+#[derive(Debug)]
+pub enum EditError {
+    Image(ImageError),
+    Io(io::Error),
+}
+
+impl From<ImageError> for EditError {
+    fn from(error: ImageError) -> Self {
+        Self::Image(error)
+    }
+}
+
+impl From<io::Error> for EditError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl std::fmt::Display for EditError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Image(e) => e.fmt(f),
+            Self::Io(e) => e.fmt(f),
+        }
+    }
+}
+
+impl EditError {
+    /// The reason, for the person.
+    fn describe(&self) -> &'static str {
+        match self {
+            Self::Image(ImageError::Unsupported) => "Formato não suportado ou arquivo corrompido.",
+            Self::Image(ImageError::Failed(_)) => "Não foi possível editar esta foto.",
+            Self::Io(e) => match e.kind() {
+                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Sem espaço em disco.",
+                io::ErrorKind::PermissionDenied => USED,
+                // Windows: another program has the file open.
+                _ if matches!(e.raw_os_error(), Some(32 | 33)) => USED,
+                _ => "Não foi possível editar esta foto.",
+            },
+        }
+    }
+}
+
+const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
+
+/// Edits the first file with the preset and writes the second. The app gives `edit_to`.
+pub type Edit = dyn Fn(&Path, &Path, &Compiled) -> Result<(), EditError> + Send + Sync;
+
+/// The heavy part: decode, LUT, encode, write.
+pub fn edit_to(source: &Path, output: &Path, compiled: &Compiled) -> Result<(), EditError> {
+    let jpeg = crate::images::edit(source, compiled)?;
+    Ok(fs::write(output, &*jpeg)?)
+}
+
+struct Job {
+    id: String,
+    done: AtomicUsize,
+    total: AtomicUsize,
+    canceled: AtomicBool,
+}
+
+impl Job {
+    fn is_canceled(&self) -> bool {
+        self.canceled.load(Ordering::Relaxed)
+    }
+}
+
+/// One run per folder at a time.
+#[derive(Default)]
+pub struct Jobs {
+    running: Mutex<HashMap<PathBuf, Arc<Job>>>,
+}
+
+/// What a run needs, besides what the person asked for.
+pub struct Setup<'a> {
+    pub preset: &'a Preset,
+    pub compiled: Arc<Compiled>,
+    pub edit: Arc<Edit>,
+    pub threads: usize,
+}
+
+/// Frees the folder when the run ends or fails to start.
+struct Reservation {
+    jobs: Arc<Jobs>,
+    folder: PathBuf,
+    job: Arc<Job>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.jobs.running.lock().unwrap().remove(&self.folder);
+    }
+}
+
+/// What is at `<folder>/<name>`.
+enum Output {
+    Free,
+    Lume { manifest: Manifest, files: Vec<String> },
+    Taken,
+}
+
+fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
+    match dir.metadata() {
+        Ok(info) if !info.is_dir() => return Ok(Output::Taken),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Output::Free),
+        Err(e) => return Err(e),
+    }
+    let manifest = fs::read_to_string(dir.join(MANIFEST_NAME)).ok();
+    let Some(manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
+        return Ok(Output::Taken);
+    };
+    if manifest.preset_id != preset_id {
+        return Ok(Output::Taken);
+    }
+    let mut files = file_names(dir)?;
+    files.retain(|name| name != MANIFEST_NAME && !name.ends_with(TMP_SUFFIX));
+    Ok(Output::Lume { manifest, files })
+}
+
+fn file_names(dir: &Path) -> io::Result<Vec<String>> {
+    let files = fs::read_dir(dir)?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
+    Ok(files.map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
+/// Removes `.tmp` leftovers of a run that was interrupted (app closed, crash).
+fn remove_leftovers(dir: &Path) -> io::Result<()> {
+    for name in file_names(dir)?.iter().filter(|n| n.ends_with(TMP_SUFFIX)) {
+        fs::remove_file(dir.join(name))?;
+    }
+    Ok(())
+}
+
+fn now() -> String {
+    let format =
+        format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
+    OffsetDateTime::now_utc().format(format).expect("the date always formats")
+}
+
+impl Jobs {
+    fn reserve(self: &Arc<Self>, folder: &Path) -> AppResult<Reservation> {
+        let mut running = self.running.lock().unwrap();
+        if running.contains_key(folder) {
+            let message = "Já existe uma aplicação em andamento nesta pasta.";
+            return Err(AppError::new("busy", message));
+        }
+        let job = Arc::new(Job {
+            id: uuid::Uuid::new_v4().to_string(),
+            done: AtomicUsize::new(0),
+            total: AtomicUsize::new(0),
+            canceled: AtomicBool::new(false),
+        });
+        running.insert(folder.to_owned(), job.clone());
+        Ok(Reservation { jobs: self.clone(), folder: folder.to_owned(), job })
+    }
+
+    /// Plans the run and starts it on its own threads. `scan` lists the photos of `folder`,
+    /// which the caller already checked.
+    pub fn start(
+        self: &Arc<Self>,
+        folder: &Path,
+        request: &JobRequest,
+        setup: Setup,
+        scan: impl FnOnce() -> io::Result<Vec<ScannedPhoto>>,
+        listener: impl Fn(JobEvent) + Send + Sync + 'static,
+    ) -> AppResult<JobStart> {
+        let preset = setup.preset;
+        let output_name = match (&request.output_name, request.choice) {
+            (Some(name), _) => name.trim().to_owned(),
+            (None, Some(JobChoice::NewFolder)) => versioned_folder_name(&preset.id, preset.version),
+            (None, _) => preset.id.clone(),
+        };
+        validate_folder_name(&output_name)
+            .map_err(|reason| AppError::new("invalid-output-name", reason))?;
+
+        // Before anything slow, so a double click cannot start two runs.
+        let reservation = self.reserve(folder)?;
+        let photos = scan()?;
+        let by_name: HashMap<_, _> = photos.iter().map(|p| (p.name.as_str(), p)).collect();
+        let mut seen = HashSet::new();
+        let included: Vec<_> = request
+            .include
+            .iter()
+            .filter(|name| seen.insert(name.as_str()))
+            .filter_map(|name| by_name.get(name.as_str()))
+            .map(|p| PlanPhoto { name: p.name.clone(), hash: p.hash.clone() })
+            .collect();
+        if included.is_empty() {
+            return Err(AppError::new("nothing-selected", "Nenhuma foto selecionada."));
+        }
+
+        let output_dir = folder.join(&output_name);
+        let (manifest, files) = match inspect_output(&output_dir, &preset.id)? {
+            Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
+            Output::Lume { manifest, files } => (Some(manifest), files),
+            Output::Free => (None, vec![]),
+        };
+        let preset_ref = PresetRef {
+            id: preset.id.clone(),
+            version: preset.version,
+            params_hash: preset.params_hash(),
+        };
+        let planned = plan(&PlanInput {
+            photos: &included,
+            manifest: manifest.as_ref(),
+            preset: &preset_ref,
+            output_files: &files,
+            folder_names: &photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            redo_all: request.choice == Some(JobChoice::RedoAll),
+        });
+        let (tasks, skipped) = match planned {
+            Plan::Run { tasks, skipped } => (tasks, skipped),
+            Plan::PresetChanged { previous_versions } => {
+                let new_folder_name = versioned_folder_name(&preset.id, preset.version);
+                return Ok(JobStart::PresetChanged { previous_versions, new_folder_name });
+            }
+        };
+
+        fs::create_dir_all(&output_dir)?;
+        remove_leftovers(&output_dir)?;
+        let manifest = match manifest {
+            Some(manifest) => manifest,
+            // Claims the folder for Lume even if the run is canceled before the first photo.
+            None => {
+                let manifest = Manifest::empty(&preset.id);
+                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes())?;
+                manifest
+            }
+        };
+
+        let (job_id, total) = (reservation.job.id.clone(), tasks.len());
+        reservation.job.total.store(total, Ordering::Relaxed);
+        let run = Run {
+            job: reservation.job.clone(),
+            folder: folder.to_owned(),
+            output_dir,
+            total,
+            preset: preset_ref,
+            compiled: setup.compiled,
+            edit: setup.edit,
+            state: Mutex::new(State {
+                manifest,
+                not_written: HashSet::new(),
+                rendered: 0,
+                copied: 0,
+                done: 0,
+                failed: vec![],
+            }),
+            listener: Box::new(listener),
+        };
+        let threads = setup.threads;
+        let started =
+            JobStart::Started { job_id, output_name: output_name.clone(), total, skipped };
+        thread::spawn(move || {
+            run.execute(tasks, threads);
+            let summary = run.summary(output_name, skipped);
+            // Free before the page knows: it may start another run right away.
+            drop(reservation);
+            (run.listener)(JobEvent::Done(summary));
+        });
+        Ok(started)
+    }
+
+    /// False if the run is no longer going.
+    pub fn cancel(&self, job_id: &str) -> bool {
+        let running = self.running.lock().unwrap();
+        let job = running.values().find(|job| job.id == job_id);
+        job.inspect(|job| job.canceled.store(true, Ordering::Relaxed)).is_some()
+    }
+
+    pub fn cancel_all(&self) {
+        for job in self.running.lock().unwrap().values() {
+            job.canceled.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The run in progress in a folder, if any.
+    pub fn current(&self, folder: &Path) -> Option<RunningJob> {
+        self.running.lock().unwrap().get(folder).map(|job| RunningJob {
+            id: job.id.clone(),
+            done: job.done.load(Ordering::Relaxed),
+            total: job.total.load(Ordering::Relaxed),
+        })
+    }
+}
+
+struct State {
+    manifest: Manifest,
+    /// Results that were not written: a file under that name is from an earlier run.
+    not_written: HashSet<String>,
+    rendered: usize,
+    copied: usize,
+    done: usize,
+    failed: Vec<JobFailure>,
+}
+
+enum Made {
+    Edited,
+    Copied,
+}
+
+struct Run {
+    job: Arc<Job>,
+    folder: PathBuf,
+    output_dir: PathBuf,
+    total: usize,
+    preset: PresetRef,
+    compiled: Arc<Compiled>,
+    edit: Arc<Edit>,
+    state: Mutex<State>,
+    listener: Box<dyn Fn(JobEvent) + Send + Sync>,
+}
+
+impl Run {
+    fn execute(&self, tasks: Vec<Task>, threads: usize) {
+        let (copies, edits): (Vec<_>, Vec<_>) =
+            tasks.into_iter().partition(|t| t.copy_from.is_some());
+        let next = AtomicUsize::new(0);
+        let (changed, changes) = channel();
+        thread::scope(|scope| {
+            let manifest = scope.spawn(|| self.keep_manifest(changes));
+            let edit_all = || {
+                while !self.job.is_canceled() {
+                    let Some(task) = edits.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                    self.finish(task, self.edit(task));
+                    let _ = changed.send(());
+                }
+            };
+            thread::scope(|scope| {
+                for _ in 0..threads.min(edits.len()) {
+                    scope.spawn(edit_all);
+                }
+            });
+            // After the edits they copy.
+            for task in copies.iter().take_while(|_| !self.job.is_canceled()) {
+                self.finish(task, self.copy(task));
+                let _ = changed.send(());
+            }
+            drop(changed);
+            let _ = manifest.join();
+        });
+    }
+
+    fn edit(&self, task: &Task) -> Result<Made, EditError> {
+        let source = self.folder.join(&task.source);
+        self.write(task, |tmp| (self.edit)(&source, tmp, &self.compiled))?;
+        Ok(Made::Edited)
+    }
+
+    fn copy(&self, task: &Task) -> Result<Made, EditError> {
+        let from = task.copy_from.as_ref().filter(|from| {
+            // Its edit failed: this one is edited on its own.
+            !self.state.lock().unwrap().not_written.contains(*from)
+        });
+        let Some(from) = from.map(|from| self.output_dir.join(from)) else {
+            return self.edit(task);
+        };
+        match self.write(task, |tmp| Ok(fs::copy(&from, tmp).map(drop)?)) {
+            Err(EditError::Io(e)) if e.kind() == io::ErrorKind::NotFound => self.edit(task),
+            result => result.map(|()| Made::Copied),
+        }
+    }
+
+    /// Writes the task's output through its `.tmp`.
+    fn write(
+        &self,
+        task: &Task,
+        write: impl FnOnce(&Path) -> Result<(), EditError>,
+    ) -> Result<(), EditError> {
+        let output = self.output_dir.join(&task.output);
+        let tmp = tmp_path(&output);
+        let written = write(&tmp).and_then(|()| Ok(fs::rename(&tmp, &output)?));
+        if written.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        written
+    }
+
+    fn finish(&self, task: &Task, result: Result<Made, EditError>) {
+        let mut state = self.state.lock().unwrap();
+        state.done += 1;
+        self.job.done.store(state.done, Ordering::Relaxed);
+        match result {
+            Ok(made) => {
+                match made {
+                    Made::Edited => state.rendered += 1,
+                    Made::Copied => state.copied += 1,
+                }
+                state.manifest.upsert(ManifestEntry {
+                    source: task.source.clone(),
+                    source_hash: task.source_hash.clone(),
+                    preset_id: self.preset.id.clone(),
+                    preset_version: self.preset.version,
+                    params_hash: self.preset.params_hash.clone(),
+                    output: task.output.clone(),
+                    created_at: now(),
+                });
+            }
+            Err(e) => {
+                eprintln!("[jobs] edit failed: {e}");
+                state.not_written.insert(task.output.clone());
+                let message = e.describe().to_owned();
+                state.failed.push(JobFailure { name: task.source.clone(), message });
+            }
+        }
+        // Still holding the state: the page sees the count only go up.
+        (self.listener)(JobEvent::Progress(JobProgress {
+            job_id: self.job.id.clone(),
+            done: state.done,
+            total: self.total,
+            current: task.source.clone(),
+        }));
+    }
+
+    fn save_manifest(&self) -> io::Result<()> {
+        let text = self.state.lock().unwrap().manifest.to_json();
+        write_atomic(&self.output_dir.join(MANIFEST_NAME), text.as_bytes())
+    }
+
+    /// Saves the manifest as the run changes it, always the latest state. A write that fails
+    /// (another program holding the file) is made up for by the next one, or by the last attempts.
+    fn keep_manifest(&self, changes: Receiver<()>) {
+        let mut saved = Ok(());
+        while changes.recv().is_ok() {
+            while changes.try_recv().is_ok() {}
+            saved = self.save_manifest();
+        }
+        for _ in 0..MANIFEST_RETRIES {
+            if saved.is_ok() {
+                return;
+            }
+            thread::sleep(MANIFEST_RETRY_AFTER);
+            saved = self.save_manifest();
+        }
+        if let Err(e) = saved {
+            eprintln!("[jobs] manifest write failed: {e}");
+            let message = EditError::Io(e).describe().to_owned();
+            let failure = JobFailure { name: MANIFEST_NAME.into(), message };
+            self.state.lock().unwrap().failed.push(failure);
+        }
+    }
+
+    fn summary(&self, output_name: String, skipped: usize) -> JobSummary {
+        let state = self.state.lock().unwrap();
+        JobSummary {
+            job_id: self.job.id.clone(),
+            folder: self.folder.clone(),
+            output_name,
+            rendered: state.rendered,
+            copied: state.copied,
+            skipped,
+            failed: state.failed.clone(),
+            canceled: self.job.is_canceled(),
+            remaining: self.total - state.done,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Sender;
+
+    use super::*;
+    use crate::files::test_support::{names, source};
+    use crate::images::facts;
+    use crate::presets::{Operation, built_in};
+    use crate::scan::Scanner;
+
+    struct Env {
+        dir: tempfile::TempDir,
+        jobs: Arc<Jobs>,
+        preset: Preset,
+        edit: Arc<Edit>,
+        threads: usize,
+    }
+
+    /// A folder with gradient.png, scene.jpg and tones.webp.
+    fn env() -> Env {
+        let env = Env {
+            dir: tempfile::tempdir().unwrap(),
+            jobs: Arc::default(),
+            preset: built_in()[0].clone(),
+            edit: Arc::new(edit_to),
+            threads: 2,
+        };
+        for name in ["gradient.png", "scene.jpg", "tones.webp"] {
+            env.add(name, name);
+        }
+        env
+    }
+
+    fn include(request: JobRequest, names: &[&str]) -> JobRequest {
+        JobRequest { include: names.iter().map(|n| n.to_string()).collect(), ..request }
+    }
+
+    impl Env {
+        fn add(&self, fixture: &str, name: &str) {
+            fs::copy(source(fixture), self.dir.path().join(name)).unwrap();
+        }
+
+        fn out(&self, name: &str) -> PathBuf {
+            self.dir.path().join("dark-aesthetic").join(name)
+        }
+
+        fn outputs(&self) -> Vec<String> {
+            names(&self.dir.path().join("dark-aesthetic"))
+        }
+
+        fn manifest(&self) -> Manifest {
+            Manifest::parse(&fs::read_to_string(self.out(MANIFEST_NAME)).unwrap()).unwrap()
+        }
+
+        /// `source > output` of every entry, sorted.
+        fn entries(&self) -> Vec<String> {
+            let entries = self.manifest().entries;
+            let mut lines: Vec<_> =
+                entries.iter().map(|e| format!("{} > {}", e.source, e.output)).collect();
+            lines.sort();
+            lines
+        }
+
+        /// Everything in the folder.
+        fn everything(&self) -> JobRequest {
+            JobRequest {
+                folder: String::new(),
+                preset_id: self.preset.id.clone(),
+                include: names(self.dir.path()),
+                choice: None,
+                output_name: None,
+            }
+        }
+
+        fn start(&self, request: &JobRequest, events: Sender<JobEvent>) -> AppResult<JobStart> {
+            let setup = Setup {
+                preset: &self.preset,
+                compiled: Arc::new(Compiled::new(&self.preset, None)),
+                edit: self.edit.clone(),
+                threads: self.threads,
+            };
+            let folder = self.dir.path();
+            let scan = || Scanner::default().scan(folder);
+            self.jobs.start(folder, request, setup, scan, move |e| {
+                let _ = events.send(e);
+            })
+        }
+
+        /// Runs to the end.
+        fn apply(&self, request: &JobRequest) -> (JobStart, Vec<JobProgress>, JobSummary) {
+            let (tx, rx) = channel();
+            let start = self.start(request, tx).unwrap();
+            let mut progress = vec![];
+            for event in rx {
+                match event {
+                    JobEvent::Progress(p) => progress.push(p),
+                    JobEvent::Done(summary) => return (start, progress, summary),
+                }
+            }
+            panic!("the run did not finish: {start:?}");
+        }
+
+        fn apply_all(&self) -> JobSummary {
+            self.apply(&self.everything()).2
+        }
+
+        /// The answer when nothing runs.
+        fn refused(&self, request: &JobRequest) -> AppResult<JobStart> {
+            self.start(request, channel().0)
+        }
+    }
+
+    fn counts(s: &JobSummary) -> [usize; 5] {
+        [s.rendered, s.copied, s.skipped, s.failed.len(), s.remaining]
+    }
+
+    #[test]
+    fn edits_every_photo_into_the_preset_folder_and_writes_the_manifest() {
+        let env = env();
+        let (start, progress, summary) = env.apply(&env.everything());
+        let JobStart::Started { job_id, output_name, total: 3, skipped: 0 } = start else {
+            panic!("{start:?}")
+        };
+        assert_eq!((output_name.as_str(), &summary.job_id), ("dark-aesthetic", &job_id));
+        assert_eq!(counts(&summary), [3, 0, 0, 0, 0]);
+        assert!(!summary.canceled);
+        assert_eq!(env.outputs(), [".lume.json", "gradient.jpg", "scene.jpg", "tones.jpg"]);
+        assert_eq!(
+            env.entries(),
+            ["gradient.png > gradient.jpg", "scene.jpg > scene.jpg", "tones.webp > tones.jpg"]
+        );
+        assert_eq!(progress.iter().map(|p| p.done).collect::<Vec<_>>(), [1, 2, 3]);
+        assert!(progress.iter().all(|p| p.total == 3));
+        let mark = facts(&env.out("scene.jpg")).lume_mark;
+        assert_eq!(mark.as_deref(), Some("lume:dark-aesthetic@v1"));
+        // The originals are untouched.
+        let original = fs::read(env.dir.path().join("scene.jpg")).unwrap();
+        assert_eq!(original, fs::read(source("scene.jpg")).unwrap());
+    }
+
+    #[test]
+    fn writes_the_date_as_the_electron_version_did() {
+        let date = now();
+        assert_eq!((date.len(), &date[4..5], &date[10..11]), (24, "-", "T"), "{date}");
+        assert!(date.ends_with('Z') && &date[19..20] == ".");
+    }
+
+    #[test]
+    fn redoes_nothing_on_a_second_run() {
+        let env = env();
+        env.apply_all();
+        let before = fs::metadata(env.out("gradient.jpg")).unwrap().modified().unwrap();
+        let (start, _, summary) = env.apply(&env.everything());
+        assert!(matches!(start, JobStart::Started { total: 0, skipped: 3, .. }));
+        assert_eq!(counts(&summary), [0, 0, 3, 0, 0]);
+        assert_eq!(fs::metadata(env.out("gradient.jpg")).unwrap().modified().unwrap(), before);
+    }
+
+    #[test]
+    fn redoes_only_an_original_that_changed() {
+        let env = env();
+        env.apply_all();
+        env.add("noise.png", "gradient.png");
+        assert_eq!(counts(&env.apply_all()), [1, 0, 2, 0, 0]);
+        assert!(env.entries().contains(&"gradient.png > gradient.jpg".into()));
+    }
+
+    #[test]
+    fn edits_exact_duplicates_once_and_copies_the_result() {
+        let env = env();
+        env.add("gradient.png", "gradient copy.png");
+        assert_eq!(counts(&env.apply_all()), [3, 1, 0, 0, 0]);
+        let read = |name| fs::read(env.out(name)).unwrap();
+        assert_eq!(read("gradient copy.jpg"), read("gradient.jpg"));
+    }
+
+    #[test]
+    fn never_copies_the_result_of_an_earlier_run_when_the_original_failed_now() {
+        let mut env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        let before = fs::read(env.out("scene.jpg")).unwrap();
+        // scene.jpg becomes another photo, with an exact duplicate, and its first edit fails.
+        env.add("alpha.png", "scene.jpg");
+        env.add("alpha.png", "twin.png");
+        let failed = AtomicBool::new(false);
+        env.edit = Arc::new(move |source, output, compiled| {
+            if failed.swap(true, Ordering::Relaxed) {
+                edit_to(source, output, compiled)
+            } else {
+                Err(io::Error::other("disk busy").into())
+            }
+        });
+        let (_, _, summary) = env.apply(&include(env.everything(), &["scene.jpg", "twin.png"]));
+        assert_eq!(counts(&summary), [1, 0, 0, 1, 0]);
+        assert_eq!(summary.failed[0].name, "scene.jpg");
+        assert_eq!(fs::read(env.out("scene.jpg")).unwrap(), before);
+        assert_ne!(fs::read(env.out("twin.jpg")).unwrap(), before);
+    }
+
+    #[test]
+    fn records_the_whole_run_even_if_the_manifest_was_locked_for_a_moment() {
+        let mut env = env();
+        // A folder in the way of the .tmp file makes every write fail until it goes.
+        let block = env.out(".lume.json.tmp");
+        env.edit = Arc::new(move |source, output, compiled| {
+            fs::create_dir_all(&block)?;
+            edit_to(source, output, compiled)
+        });
+        let block = env.out(".lume.json.tmp");
+        let summary = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(700));
+                fs::remove_dir(&block).unwrap();
+            });
+            env.apply_all()
+        });
+        assert_eq!(counts(&summary), [3, 0, 0, 0, 0]);
+        assert_eq!(env.entries().len(), 3);
+        assert_eq!(counts(&env.apply_all()), [0, 0, 3, 0, 0]);
+    }
+
+    #[test]
+    fn sends_foto_png_to_foto_2_when_foto_jpg_exists() {
+        let env = env();
+        env.add("noise.png", "scene.png");
+        env.apply_all();
+        let entries = env.entries();
+        assert!(entries.contains(&"scene.jpg > scene.jpg".into()));
+        assert!(entries.contains(&"scene.png > scene-2.jpg".into()));
+    }
+
+    #[test]
+    fn applies_only_to_the_photos_included_in_the_order_given() {
+        let mut env = env();
+        env.threads = 1;
+        // The unknown name and the repeated one change nothing.
+        let names = ["tones.webp", "gradient.png", "../scene.jpg", "tones.webp"];
+        let (_, progress, summary) = env.apply(&include(env.everything(), &names));
+        assert_eq!(counts(&summary), [2, 0, 0, 0, 0]);
+        let order: Vec<_> = progress.iter().map(|p| p.current.as_str()).collect();
+        assert_eq!(order, ["tones.webp", "gradient.png"]);
+        assert_eq!(env.outputs(), [".lume.json", "gradient.jpg", "tones.jpg"]);
+    }
+
+    #[test]
+    fn refuses_an_existing_folder_without_a_manifest() {
+        let env = env();
+        fs::create_dir(env.out("")).unwrap();
+        fs::write(env.out("mine.txt"), "not from Lume").unwrap();
+        let taken = JobStart::OutputTaken { output_name: "dark-aesthetic".into() };
+        assert_eq!(env.refused(&env.everything()).unwrap(), taken);
+        assert_eq!(env.outputs(), ["mine.txt"]);
+        assert_eq!(env.jobs.current(env.dir.path()), None);
+
+        let elsewhere = JobRequest { output_name: Some(" dark-feed ".into()), ..env.everything() };
+        assert_eq!(env.apply(&elsewhere).2.output_name, "dark-feed");
+        // The folder of another preset is not this one's either.
+        let mut other = env;
+        other.preset = built_in()[1].clone();
+        let request = JobRequest { output_name: Some("dark-feed".into()), ..other.everything() };
+        assert!(matches!(other.refused(&request).unwrap(), JobStart::OutputTaken { .. }));
+    }
+
+    #[test]
+    fn asks_when_the_folder_holds_another_preset_version_then_honors_the_choice() {
+        let env = env();
+        env.apply_all();
+        let mut manifest = env.manifest();
+        manifest.entries.iter_mut().for_each(|e| e.preset_version = 99);
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+
+        let asked = JobStart::PresetChanged {
+            previous_versions: vec![99],
+            new_folder_name: "dark-aesthetic-v1".into(),
+        };
+        assert_eq!(env.refused(&env.everything()).unwrap(), asked);
+
+        let choose = |choice| JobRequest { choice: Some(choice), ..env.everything() };
+        let apart = env.apply(&choose(JobChoice::NewFolder)).2;
+        assert_eq!((apart.output_name.as_str(), apart.rendered), ("dark-aesthetic-v1", 3));
+        assert_eq!(env.apply(&choose(JobChoice::RedoAll)).2.rendered, 3);
+        assert!(env.manifest().entries.iter().all(|e| e.preset_version == 1));
+    }
+
+    #[test]
+    fn runs_one_job_per_folder_at_a_time() {
+        let mut env = env();
+        let (release, gate) = channel::<()>();
+        let gate = Mutex::new(gate);
+        env.edit = Arc::new(move |source, output, compiled| {
+            // Open once the sender is gone.
+            let _ = gate.lock().unwrap().recv();
+            edit_to(source, output, compiled)
+        });
+        let (tx, events) = channel();
+        env.start(&env.everything(), tx).unwrap();
+        let running = env.jobs.current(env.dir.path()).unwrap();
+        assert_eq!((running.done, running.total), (0, 3));
+        assert_eq!(env.refused(&env.everything()).unwrap_err().code, "busy");
+        drop(release);
+        assert!(events.iter().any(|e| matches!(e, JobEvent::Done(_))));
+        assert_eq!(env.jobs.current(env.dir.path()), None);
+        assert!(!env.jobs.cancel(&running.id));
+    }
+
+    #[test]
+    fn stops_on_cancel_without_leftovers_and_the_next_run_finishes_the_rest() {
+        let mut env = env();
+        env.threads = 1;
+        let jobs = env.jobs.clone();
+        let folder = env.dir.path().to_owned();
+        env.edit = Arc::new(move |source, output, compiled| {
+            // Cancel while the first photo is finishing.
+            assert!(jobs.cancel(&jobs.current(&folder).unwrap().id));
+            edit_to(source, output, compiled)
+        });
+        let summary = env.apply_all();
+        assert!(summary.canceled);
+        assert_eq!(counts(&summary), [1, 0, 0, 0, 2]);
+        assert!(env.outputs().iter().all(|n| !n.ends_with(TMP_SUFFIX)));
+
+        env.edit = Arc::new(edit_to);
+        assert_eq!(counts(&env.apply_all()), [2, 0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn cleans_leftovers_of_an_interrupted_run() {
+        let env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        fs::write(env.out("gradient.jpg.tmp"), "half written").unwrap();
+        env.apply_all();
+        assert_eq!(env.outputs().len(), 4);
+    }
+
+    #[test]
+    fn reports_photos_that_fail_and_keeps_going() {
+        let env = env();
+        fs::write(env.dir.path().join("broken.jpg"), "not a jpeg").unwrap();
+        let summary = env.apply_all();
+        assert_eq!(counts(&summary), [3, 0, 0, 1, 0]);
+        let message = "Formato não suportado ou arquivo corrompido.".into();
+        assert_eq!(summary.failed, [JobFailure { name: "broken.jpg".into(), message }]);
+        assert!(!env.outputs().contains(&"broken.jpg".into()));
+        assert_eq!(env.entries().len(), 3);
+    }
+
+    #[test]
+    fn says_why_a_photo_failed() {
+        let io = |code| EditError::Io(io::Error::from_raw_os_error(code)).describe();
+        // ERROR_DISK_FULL, ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
+        assert_eq!([io(112), io(5), io(32)], ["Sem espaço em disco.", USED, USED]);
+        assert_eq!(io(1), "Não foi possível editar esta foto.");
+    }
+
+    #[test]
+    fn rejects_empty_selections_and_bad_folder_names() {
+        let env = env();
+        let code = |request: &JobRequest| env.refused(request).unwrap_err().code;
+        assert_eq!(code(&include(env.everything(), &[])), "nothing-selected");
+        for name in ["../fora", "", "C:\\x"] {
+            let request = JobRequest { output_name: Some(name.into()), ..env.everything() };
+            assert_eq!(code(&request), "invalid-output-name");
+        }
+        assert_eq!(names(env.dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn applies_presets_of_the_person_with_their_own_mark_and_folder() {
+        let mut env = env();
+        env.preset = Preset {
+            id: "noite-azul".into(),
+            version: 3,
+            name: "Noite azul".into(),
+            description: String::new(),
+            cube: None,
+            operations: vec![Operation::Saturation { amount: 0.5 }],
+            vignette: None,
+        };
+        let summary = env.apply(&include(env.everything(), &["scene.jpg"])).2;
+        assert_eq!((summary.rendered, summary.output_name.as_str()), (1, "noite-azul"));
+        let photo = env.dir.path().join("noite-azul").join("scene.jpg");
+        assert_eq!(facts(&photo).lume_mark.as_deref(), Some("lume:noite-azul@v3"));
+    }
+
+    #[test]
+    fn answers_in_the_shape_the_page_reads() {
+        let json = |start| serde_json::to_value::<JobStart>(start).unwrap().to_string();
+        let started =
+            JobStart::Started { job_id: "x".into(), output_name: "y".into(), total: 2, skipped: 1 };
+        assert_eq!(
+            json(started),
+            r#"{"jobId":"x","kind":"started","outputName":"y","skipped":1,"total":2}"#
+        );
+        let changed =
+            JobStart::PresetChanged { previous_versions: vec![1], new_folder_name: "z".into() };
+        assert_eq!(
+            json(changed),
+            r#"{"kind":"preset-changed","newFolderName":"z","previousVersions":[1]}"#
+        );
+    }
+}
