@@ -66,10 +66,29 @@ export const planJob = ({
   // (made by Lume or not) and every name the manifest promised to an original.
   const taken = new Set([...onDisk, ...entries.map((e) => nameKey(e.output))])
 
+  const isUpToDate = (photo: PlanPhoto): boolean => {
+    const entry = bySource.get(photo.name)
+    return (
+      entry !== undefined &&
+      entry.sourceHash === photo.hash &&
+      isCurrent(entry, preset) &&
+      onDisk.has(nameKey(entry.output))
+    )
+  }
+
+  // Files this run writes over (the photo under that name changed): what they hold now is not
+  // what they will hold when the copies are made.
+  const rewritten = new Set<string>()
+  for (const photo of photos) {
+    const entry = bySource.get(photo.name)
+    if (entry && !isUpToDate(photo)) rewritten.add(nameKey(entry.output))
+  }
+
   // Output of a finished, current edit per original hash: a duplicate can copy it.
   const doneByHash = new Map<string, string>()
   for (const e of entries) {
-    if (isCurrent(e, preset) && onDisk.has(nameKey(e.output)))
+    const key = nameKey(e.output)
+    if (isCurrent(e, preset) && onDisk.has(key) && !rewritten.has(key))
       doneByHash.set(e.sourceHash, e.output)
   }
 
@@ -79,12 +98,7 @@ export const planJob = ({
 
   for (const photo of photos) {
     const entry = bySource.get(photo.name)
-    const upToDate =
-      entry !== undefined &&
-      entry.sourceHash === photo.hash &&
-      isCurrent(entry, preset) &&
-      onDisk.has(nameKey(entry.output))
-    if (upToDate) {
+    if (isUpToDate(photo)) {
       skipped.push(photo.name)
       continue
     }
