@@ -87,7 +87,7 @@ void app.whenReady().then(() => {
   const viewFolder = async (folder: string): Promise<FolderView> => {
     const photos = analyzeGallery(await scanner.scanFolder(folder))
     for (const photo of photos) photoPaths.set(photo.hash, join(folder, photo.name))
-    return { path: folder, name: folderName(folder), photos, running: jobs.isRunning(folder) }
+    return { path: folder, name: folderName(folder), photos, job: jobs.current(folder) }
   }
 
   // One watched folder per window: the one its screen shows.

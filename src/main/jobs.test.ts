@@ -126,6 +126,49 @@ describe('job manager', () => {
     expect(readFileSync(out('gradient copy.jpg'))).toEqual(readFileSync(out('gradient.jpg')))
   })
 
+  it('never copies the result of an earlier run when the original failed now', async () => {
+    const { apply } = setup()
+    await apply({ include: ['scene.jpg'] })
+    const before = readFileSync(out('scene.jpg'))
+    // scene.jpg becomes another photo, with an exact duplicate, and its first edit fails.
+    copyFileSync(join(sources, 'alpha.png'), join(folder, 'scene.jpg'))
+    copyFileSync(join(sources, 'alpha.png'), join(folder, 'twin.png'))
+    const inline = createInlineExecutor(1)
+    let failures = 1
+    const failsOnce: Executor = {
+      ...inline,
+      render: async (req) => {
+        if (failures-- > 0) throw new Error('disk busy')
+        await inline.render(req)
+      }
+    }
+    const { summary } = await setup(() => failsOnce).apply({ include: ['scene.jpg', 'twin.png'] })
+    expect(summary?.failed.map((f) => f.name)).toEqual(['scene.jpg'])
+    expect(readFileSync(out('scene.jpg')).equals(before)).toBe(true)
+    expect(readFileSync(out('twin.jpg')).equals(before)).toBe(false)
+  })
+
+  it('records the whole run even if the manifest was locked for a moment', async () => {
+    const inline = createInlineExecutor(1)
+    let renders = 0
+    const locksManifest: Executor = {
+      ...inline,
+      render: async (req) => {
+        await inline.render(req)
+        // A folder in the way of the .tmp file makes every write fail until it goes.
+        if (++renders === 1) {
+          mkdirSync(out('.lume.json.tmp', 'x'), { recursive: true })
+          setTimeout(() => rmSync(out('.lume.json.tmp'), { recursive: true, force: true }), 400)
+        }
+      }
+    }
+    const { summary } = await setup(() => locksManifest).apply()
+    expect(summary).toMatchObject({ rendered: 3, failed: [] })
+    expect(manifest()?.entries).toHaveLength(3)
+    const { summary: again } = await setup().apply()
+    expect(again).toMatchObject({ rendered: 0, skipped: 3 })
+  })
+
   it('sends foto.png to foto-2.jpg when foto.jpg exists', async () => {
     copyFileSync(join(sources, 'noise.png'), join(folder, 'scene.png'))
     const { apply } = setup()
@@ -187,7 +230,8 @@ describe('job manager', () => {
     const slow: Executor = { ...inline, render: async (req) => (await gate, inline.render(req)) }
     const { manager, apply } = setup(() => slow)
     const first = apply()
-    await new Promise((r) => setTimeout(r, 50))
+    await expect.poll(() => manager.current(folder)?.total).toBe(3)
+    expect(manager.current(folder)).toMatchObject({ done: 0, total: 3 })
     await expect(
       manager.start(
         { folder, presetId: 'dark-aesthetic', include: ['scene.jpg'] },
@@ -196,7 +240,7 @@ describe('job manager', () => {
     ).rejects.toMatchObject({ code: 'busy' })
     release()
     await first
-    expect(manager.isRunning(folder)).toBe(false)
+    expect(manager.current(folder)).toBeNull()
   })
 
   it('stops on cancel and leaves no .tmp behind; the next run finishes the rest', async () => {

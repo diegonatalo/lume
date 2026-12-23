@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FolderView, PresetInfo } from '../../shared/ipc'
+import type { JobSummary } from '../../shared/jobs'
 import { call, messageOf } from './lib/api'
 import { FolderScreen } from './components/folder-screen'
 import { StartScreen } from './components/start-screen'
@@ -8,6 +9,13 @@ export const App = (): React.JSX.Element => {
   const [folder, setFolder] = useState<FolderView | null>(null)
   const [presets, setPresets] = useState<PresetInfo[]>([])
   const [launchError, setLaunchError] = useState('')
+  // Kept here because a run can finish while no folder screen is listening to it.
+  const finishedJobs = useRef(new Map<string, JobSummary>())
+
+  useEffect(
+    () => window.lume.on('job:done', (done) => finishedJobs.current.set(done.jobId, done)),
+    []
+  )
 
   // A folder from "Abrir no Lume" (or `lume <pasta>`): at start and from later launches.
   useEffect(() => {
@@ -40,6 +48,7 @@ export const App = (): React.JSX.Element => {
       key={folder.path}
       folder={folder}
       presets={presets}
+      finishedJobs={finishedJobs}
       onPresetsChanged={reloadPresets}
       onClose={() => {
         call('folder:close').catch(() => {})

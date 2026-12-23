@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import type {
   JobProgress,
   JobRequest,
   JobStartResult,
   JobSummary,
-  JobFailure
+  JobFailure,
+  RunningJob
 } from '../shared/jobs'
 import { emptyManifest, parseManifest, upsertEntry, type Manifest } from '../shared/manifest'
 import { MANIFEST_NAME, TMP_SUFFIX, validateFolderName } from '../shared/naming'
@@ -34,6 +36,10 @@ export type JobListener = {
 
 type OutputState =
   { kind: 'free' } | { kind: 'lume'; manifest: Manifest; files: string[] } | { kind: 'taken' }
+
+/** Attempts to save the manifest at the end of a run, when the last write failed. */
+const MANIFEST_RETRIES = 5
+const MANIFEST_RETRY_MS = 300
 
 const isNotFound = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
@@ -85,7 +91,8 @@ export type JobManager = {
   start: (request: JobRequest, listener: JobListener) => Promise<JobStartResult>
   cancel: (jobId: string) => boolean
   cancelAll: () => void
-  isRunning: (folder: string) => boolean
+  /** The run in progress in a folder, if any. */
+  current: (folder: string) => RunningJob | null
 }
 
 export const createJobManager = ({
@@ -96,7 +103,7 @@ export const createJobManager = ({
   now = () => new Date()
 }: Options): JobManager => {
   /** One job per folder: the key is the source folder. */
-  const running = new Map<string, { jobId: string; cancel: () => void }>()
+  const running = new Map<string, RunningJob & { cancel: () => void }>()
 
   const start = async (request: JobRequest, listener: JobListener): Promise<JobStartResult> => {
     const { folder } = request
@@ -115,7 +122,8 @@ export const createJobManager = ({
     // Reserve the folder before any await, so a double click cannot start two runs.
     const jobId = randomUUID()
     let canceled = false
-    running.set(folder, { jobId, cancel: () => (canceled = true) })
+    const job = { id: jobId, done: 0, total: 0, cancel: () => (canceled = true) }
+    running.set(folder, job)
     try {
       const photos = await scanner.scanFolder(folder)
       const wanted = new Set(request.include)
@@ -155,6 +163,7 @@ export const createJobManager = ({
       if (!manifest) await writeFileAtomic(manifestPath, JSON.stringify(current, null, 2))
 
       const { tasks, skipped } = result.plan
+      job.total = tasks.length
       const compiled = await compile(preset)
       void run({
         jobId,
@@ -179,7 +188,13 @@ export const createJobManager = ({
           return JSON.stringify(current, null, 2)
         },
         manifestPath,
-        listener
+        listener: {
+          progress: (progress) => {
+            job.done = progress.done
+            listener.progress(progress)
+          },
+          done: listener.done
+        }
       }).finally(() => running.delete(folder))
 
       return { kind: 'started', jobId, outputName, total: tasks.length, skipped: skipped.length }
@@ -211,14 +226,28 @@ export const createJobManager = ({
     let rendered = 0
     let copied = 0
     let done = 0
-    // Manifest writes go one after the other, each with the latest state.
+    // Results that were not written: a file under that name is from an earlier run.
+    const notWritten = new Set<string>()
+    // Manifest writes go one after the other, each with the latest state. One that fails (another
+    // program holding the file) is made up for by the next, or by the last attempts at the end.
+    let manifestText = ''
+    let manifestSaved = true
+    const saveManifest = async (): Promise<void> => {
+      manifestSaved = false
+      await writeFileAtomic(input.manifestPath, manifestText)
+      manifestSaved = true
+    }
     let manifestWrite: Promise<void> = Promise.resolve()
 
     const finish = (task: PlanTask, ok: boolean): void => {
       done++
       if (ok) {
-        const text = input.record(task)
-        manifestWrite = manifestWrite.then(() => writeFileAtomic(input.manifestPath, text))
+        manifestText = input.record(task)
+        manifestWrite = manifestWrite
+          .then(saveManifest)
+          .catch((error) => console.warn('[jobs] manifest write failed, will retry', error))
+      } else {
+        notWritten.add(task.output)
       }
       listener.progress({ jobId, done, total: tasks.length, current: task.source })
     }
@@ -241,6 +270,8 @@ export const createJobManager = ({
     const copyTask = async (task: Extract<PlanTask, { kind: 'copy' }>): Promise<void> => {
       const outputPath = join(outputDir, task.output)
       const tmp = outputPath + TMP_SUFFIX
+      // The copy's source failed to render: edit this one on its own.
+      if (notWritten.has(task.from)) return renderTask({ ...task, kind: 'render' })
       try {
         await copyFile(join(outputDir, task.from), tmp)
         await rename(tmp, outputPath)
@@ -248,7 +279,6 @@ export const createJobManager = ({
         finish(task, true)
       } catch (error) {
         await rm(tmp, { force: true })
-        // The copy's source failed to render: edit this one on its own.
         if (isNotFound(error)) return renderTask({ ...task, kind: 'render' })
         failed.push({ name: task.source, message: describeError(error) })
         finish(task, false)
@@ -272,6 +302,11 @@ export const createJobManager = ({
         await copyTask(task)
       }
       await manifestWrite
+      for (let left = MANIFEST_RETRIES; !manifestSaved && left > 0; left--) {
+        await setTimeout(MANIFEST_RETRY_MS)
+        await saveManifest().catch(() => {})
+      }
+      if (!manifestSaved) await saveManifest()
     } catch (error) {
       console.error('[jobs] manifest write failed', error)
       failed.push({ name: '.lume.json', message: describeError(error) })
@@ -294,7 +329,7 @@ export const createJobManager = ({
 
   const cancel = (jobId: string): boolean => {
     for (const job of running.values()) {
-      if (job.jobId === jobId) {
+      if (job.id === jobId) {
         job.cancel()
         return true
       }
@@ -306,9 +341,12 @@ export const createJobManager = ({
     for (const job of running.values()) job.cancel()
   }
 
-  const isRunning = (folder: string): boolean => running.has(folder)
+  const current = (folder: string): RunningJob | null => {
+    const job = running.get(folder)
+    return job ? { id: job.id, done: job.done, total: job.total } : null
+  }
 
-  return { start, cancel, cancelAll, isRunning }
+  return { start, cancel, cancelAll, current }
 }
 
 const describeError = (error: unknown): string => {

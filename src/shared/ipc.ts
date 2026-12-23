@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { GalleryPhoto } from './gallery'
-import type { JobProgress, JobStartResult, JobSummary } from './jobs'
+import type { JobProgress, JobStartResult, JobSummary, RunningJob } from './jobs'
 import type { CubeLut } from './cube'
 import { presetDraftSchema, presetIdSchema, type Preset } from './presets/schema'
 
@@ -24,8 +24,8 @@ export type FolderView = {
   path: string
   name: string
   photos: GalleryPhoto[]
-  /** A run is in progress in this folder. */
-  running: boolean
+  /** The run in progress in this folder, if any. */
+  job: RunningJob | null
 }
 
 export type RecentFolder = { path: string; name: string }

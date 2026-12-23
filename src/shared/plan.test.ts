@@ -170,6 +170,39 @@ describe('planJob', () => {
     })
   })
 
+  it('never copies from a file the same run writes over', () => {
+    // a.png and b.png swapped names since the last run.
+    const swapped = manifestWith(entry('a.png', h('1'), 'a.jpg'), entry('b.png', h('2'), 'b.jpg'))
+    expect(
+      plan(
+        [
+          { name: 'a.png', hash: h('2') },
+          { name: 'b.png', hash: h('1') }
+        ],
+        { manifest: swapped, outputFiles: ['a.jpg', 'b.jpg'] }
+      ).tasks
+    ).toEqual([
+      { kind: 'render', source: 'a.png', sourceHash: h('2'), output: 'a.jpg' },
+      { kind: 'render', source: 'b.png', sourceHash: h('1'), output: 'b.jpg' }
+    ])
+  })
+
+  it('edits a renamed photo again when its old name now belongs to another one', () => {
+    // a.png became c.png, and a new photo took the name a.png.
+    expect(
+      plan(
+        [
+          { name: 'a.png', hash: h('9') },
+          { name: 'c.png', hash: h('1') }
+        ],
+        { manifest: manifestWith(entry('a.png', h('1'), 'a.jpg')), outputFiles: ['a.jpg'] }
+      ).tasks
+    ).toEqual([
+      { kind: 'render', source: 'a.png', sourceHash: h('9'), output: 'a.jpg' },
+      { kind: 'render', source: 'c.png', sourceHash: h('1'), output: 'c.jpg' }
+    ])
+  })
+
   it('asks before touching results of another preset version', () => {
     const result = planJob({
       photos: [{ name: 'a.png', hash: h('1') }],
