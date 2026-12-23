@@ -1,5 +1,5 @@
 /**
- * Reads the Explorer context-menu entries from build/installer.nsh, so tests
+ * Reads the Explorer context-menu entries from src-tauri/installer.nsh, so tests
  * can check the registry keys and run the exact command Explorer would.
  */
 export type ContextMenuEntry = { key: string; label: string; command: string }
@@ -20,7 +20,7 @@ export const parseContextMenu = (
   }
   // WriteRegStr HKCU "<key>" "<name>" '<value>' or "<value>"
   const writes = [
-    ...macro('customInstall').matchAll(
+    ...macro('NSIS_HOOK_POSTINSTALL').matchAll(
       /^\s*WriteRegStr HKCU "([^"]+)" "([^"]*)" (?:'([^']*)'|"([^"]*)")/gm
     )
   ].map(([, key, name, single, double]) => ({ key: expand(key), name, value: single ?? double }))
@@ -32,9 +32,9 @@ export const parseContextMenu = (
       const label = writes.find((other) => other.key === key && other.name === '')?.value ?? ''
       return { key, label, command: w.value }
     })
-  const removed = [...macro('customUnInstall').matchAll(/^\s*DeleteRegKey HKCU "([^"]+)"/gm)].map(
-    ([, key]) => expand(key)
-  )
+  const removed = [
+    ...macro('NSIS_HOOK_POSTUNINSTALL').matchAll(/^\s*DeleteRegKey HKCU "([^"]+)"/gm)
+  ].map(([, key]) => expand(key))
   return { install, removed }
 }
 
