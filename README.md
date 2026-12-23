@@ -1,13 +1,13 @@
 <!-- Arquivo gerado pelo readme-kit. Não edite aqui: altere docs/readme/ e rode "readme-kit build". -->
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="Lume: Presets de foto aplicados a uma pasta inteira, no seu computador. Stack: Tauri 2, Rust, React 19, TypeScript 5" width="100%" />
+<img src="docs/assets/banner.svg" alt="Lume: Presets de foto aplicados a uma pasta inteira, no seu computador. Stack: Tauri 2, Rust, React 19, TypeScript 6" width="100%" />
 
 <a href="https://github.com/diegonatalo/lume/releases"><img src="docs/assets/btn-demo.svg" alt="Baixar o app ↗" height="46" /></a>
 
 [![CI](https://github.com/diegonatalo/lume/actions/workflows/ci.yml/badge.svg)](https://github.com/diegonatalo/lume/actions/workflows/ci.yml)
 ![React](https://img.shields.io/badge/React_19-20232a?style=flat-square&logo=react&logoColor=61dafb)
-![TypeScript](https://img.shields.io/badge/TypeScript_5-3178c6?style=flat-square&logo=typescript&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript_6-3178c6?style=flat-square&logo=typescript&logoColor=white)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS_4-06b6d4?style=flat-square&logo=tailwindcss&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite_8-646cff?style=flat-square&logo=vite&logoColor=white)
 ![Windows](https://img.shields.io/badge/app-Windows_10_e_11-f2c46d?style=flat-square)
@@ -24,7 +24,7 @@ Escolha uma pasta, veja as fotos numa galeria, escolha um preset e clique em apl
 
 Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um script em Python. O Lume transforma esse script num produto, com prévia, fila em paralelo e detecção do que já foi editado.
 
-**Stack:** Tauri 2 · Rust · React 19 · TypeScript 5 · Tailwind CSS 4 · Vite 8 · libvips · Vitest · Playwright
+**Stack:** Tauri 2 · Rust · React 19 · TypeScript 6 · Tailwind CSS 4 · Vite 8 · libvips · Vitest · Playwright
 
 ## Destaques
 
