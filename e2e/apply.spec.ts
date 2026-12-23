@@ -1,8 +1,16 @@
-import { copyFileSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { expectNoA11yViolations } from './axe'
-import { expect, launchApp, stubFolderDialog, test } from './fixtures'
+import { answerDialogs, expect, folderName, launchApp, SOURCES, test } from './fixtures'
 
 const card = (page: Page, name: string): Locator =>
   page
@@ -10,12 +18,12 @@ const card = (page: Page, name: string): Locator =>
     .filter({ has: page.getByRole('checkbox', { name: `Incluir ${name}` }) })
 
 test('applies the preset, then a second run redoes nothing', async ({ app, page, photoDir }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
 
-  const folderName = photoDir.split(/[\\/]/).at(-1)!
-  await expect(page.getByRole('heading', { level: 1, name: folderName })).toBeFocused()
-  await expect(page).toHaveTitle(`${folderName} · Lume`)
+  const name = folderName(photoDir)
+  await expect(page.getByRole('heading', { level: 1, name })).toBeFocused()
+  await expect(page).toHaveTitle(`${name} · Lume`)
   await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
 
   // Exact duplicate and an already edited photo: marked and left out.
@@ -66,7 +74,7 @@ test('shows before and after, and the dialog returns the focus', async ({
   page,
   photoDir
 }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
 
   const open = page.getByRole('button', { name: 'Ver antes e depois de scene.jpg' })
@@ -93,11 +101,10 @@ test('asks for another name when the preset folder exists without a manifest', a
   page,
   photoDir
 }) => {
-  const { mkdirSync, writeFileSync } = await import('node:fs')
   mkdirSync(join(photoDir, 'dark-aesthetic'))
   writeFileSync(join(photoDir, 'dark-aesthetic', 'mine.txt'), 'not from Lume')
 
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
   await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
 
@@ -119,20 +126,20 @@ test('asks for another name when the preset folder exists without a manifest', a
 })
 
 test('remembers the folder in the recent list', async ({ app, page, photoDir, userDataDir }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
   await expect(page.getByText('6 fotos', { exact: false })).toBeVisible()
   await app.close()
 
   const again = await launchApp(userDataDir)
-  const next = await again.firstWindow()
-  const folderName = photoDir.split(/[\\/]/).at(-1)!
+  const next = again.page
+  const name = folderName(photoDir)
   await expect(next.getByRole('heading', { name: 'Pastas recentes' })).toBeVisible()
   await next
-    .getByRole('button', { name: new RegExp(folderName) })
+    .getByRole('button', { name: new RegExp(name) })
     .first()
     .click()
-  await expect(next.getByRole('heading', { level: 1, name: folderName })).toBeVisible()
+  await expect(next.getByRole('heading', { level: 1, name })).toBeVisible()
   await again.close()
 })
 
@@ -141,16 +148,13 @@ test('follows photos added and removed while the folder is open', async ({
   page,
   photoDir
 }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
   await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
   // The person leaves tones.webp out; that choice survives the refresh.
   await page.getByRole('checkbox', { name: 'Incluir tones.webp' }).uncheck()
 
-  copyFileSync(
-    join(__dirname, '../src/main/fixtures/sources/noise.png'),
-    join(photoDir, 'nova.png')
-  )
+  copyFileSync(join(SOURCES, 'noise.png'), join(photoDir, 'nova.png'))
   rmSync(join(photoDir, 'gradient.png'))
   writeFileSync(join(photoDir, 'notas.txt'), 'não é foto')
 

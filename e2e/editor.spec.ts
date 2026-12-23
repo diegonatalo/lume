@@ -2,7 +2,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { expectNoA11yViolations } from './axe'
-import { expect, stubFolderDialog, test } from './fixtures'
+import { answerDialogs, expect, test } from './fixtures'
 
 /** Mean absolute difference per channel between the live preview and an image URL, in 8-bit levels. */
 const previewVersus = (page: Page, url: string): Promise<number> =>
@@ -43,7 +43,7 @@ const openEditor = async (page: Page): Promise<string> => {
 }
 
 test('the live preview matches the saved edit', async ({ app, page, photoDir }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
   const hash = await openEditor(page)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Editar: Dark aesthetic')
@@ -53,20 +53,24 @@ test('the live preview matches the saved edit', async ({ app, page, photoDir }) 
     .getAttribute('data-renderer')
   console.log(`preview renderer: ${renderer}`)
   expect(['webgl2', 'cpu']).toContain(renderer)
-  // Main-process render of the same preview size (JPEG 97): within a level on average.
-  expect(await previewVersus(page, `lume://after/${hash}/dark-aesthetic`)).toBeLessThan(1)
-  expect(await previewVersus(page, `lume://before/${hash}`)).toBeGreaterThan(10)
+  // The app's render of the same preview size (JPEG 97): within a level on average.
+  expect(
+    await previewVersus(page, `http://lume.localhost/after/${hash}/dark-aesthetic`)
+  ).toBeLessThan(1)
+  expect(await previewVersus(page, `http://lume.localhost/before/${hash}`)).toBeGreaterThan(10)
   await expectNoA11yViolations(page)
 
   // Saturation to zero: the preview turns gray.
-  const before = await previewVersus(page, `lume://after/${hash}/dark-aesthetic`)
+  const before = await previewVersus(page, `http://lume.localhost/after/${hash}/dark-aesthetic`)
   await page.getByRole('slider', { name: 'Saturação' }).focus()
   await page.keyboard.press('Home')
   await expect(page.getByRole('slider', { name: 'Saturação' })).toHaveValue('0')
   await expect
-    .poll(() => previewVersus(page, `lume://after/${hash}/dark-aesthetic`))
+    .poll(() => previewVersus(page, `http://lume.localhost/after/${hash}/dark-aesthetic`))
     .toBeGreaterThan(before + 1)
-  expect(await previewVersus(page, `lume://after/${hash}/bw-matte`)).toBeGreaterThan(0)
+  expect(await previewVersus(page, `http://lume.localhost/after/${hash}/bw-matte`)).toBeGreaterThan(
+    0
+  )
 
   await page.getByRole('button', { name: 'Ver original' }).click()
   await expect(page.getByRole('img', { name: 'Foto original' })).toBeVisible()
@@ -81,7 +85,7 @@ test('saves a preset, asks when its version changes, and deletes it', async ({
   page,
   photoDir
 }) => {
-  await stubFolderDialog(app, photoDir)
+  answerDialogs(app, photoDir)
   await page.getByRole('button', { name: 'Escolher pasta' }).click()
   await openEditor(page)
 

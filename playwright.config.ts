@@ -2,13 +2,13 @@ import { defineConfig } from '@playwright/test'
 
 const CI = Boolean(process.env['CI'])
 
-// Runs the Electron app built in out/. In CI `pnpm build` runs in an earlier step;
+// Runs the app built in src-tauri/target/release. In CI `pnpm build` runs in an earlier step;
 // locally the global setup builds it first.
 export default defineConfig({
   testDir: './e2e',
-  // Each test launches its own Electron instance, with its own profile and folder.
-  fullyParallel: false,
-  workers: 1,
+  // Each test launches its own app, with its own profile and folder.
+  fullyParallel: true,
+  workers: CI ? 2 : 4,
   forbidOnly: CI,
   retries: CI ? 1 : 0,
   reporter: CI ? 'github' : 'list',
