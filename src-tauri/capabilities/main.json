@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The app page: folders the user chose, presets and runs. Nothing from Tauri itself.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-events-subscribe",
+    "allow-window-zoom",
+    "allow-presets-list",
+    "allow-presets-save",
+    "allow-presets-delete",
+    "allow-presets-import-cube",
+    "allow-presets-cube",
+    "allow-folder-pick",
+    "allow-folder-open",
+    "allow-folder-recent",
+    "allow-folder-forget",
+    "allow-folder-reveal",
+    "allow-folder-launch",
+    "allow-folder-close",
+    "allow-job-start",
+    "allow-job-cancel"
+  ]
+}

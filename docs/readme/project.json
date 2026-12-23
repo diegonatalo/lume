@@ -7,7 +7,8 @@
   },
   "demo_label": "Baixar o app",
   "stack": [
-    "Electron",
+    "Tauri 2",
+    "Rust",
     {
       "pkg": "react"
     },
@@ -17,17 +18,18 @@
     {
       "pkg": "tailwindcss"
     },
-    "electron-vite",
-    "sharp (libvips)",
-    "Zod",
+    {
+      "pkg": "vite"
+    },
+    "libvips",
     "Vitest",
     "Playwright"
   ],
   "badges_extra": [
     {
-      "alt": "Desktop",
+      "alt": "Windows",
       "label": "app",
-      "message": "desktop",
+      "message": "Windows 10 e 11",
       "color": "f2c46d"
     },
     {
@@ -60,11 +62,11 @@
     },
     {
       "title": "Seguro por padrão",
-      "desc": "Renderer em sandbox, sem Node, com IPC tipado e validado com zod; as imagens chegam por um protocolo próprio, endereçadas pelo hash, nunca por file://."
+      "desc": "Interface no WebView2 com CSP estrita, sem acesso a arquivos: só chama comandos declarados, que o Rust valida; as imagens chegam por um protocolo próprio, endereçadas pelo hash, nunca pelo caminho."
     },
     {
       "title": "Testado de verdade",
-      "desc": "Vitest na lógica e Playwright abrindo o app compilado numa pasta de fixtures, com o axe (WCAG 2.1 A e AA) em cada tela, no Windows e no Linux."
+      "desc": "Testes em Rust e Vitest na lógica e Playwright abrindo o app compilado numa pasta de fixtures, com o axe (WCAG 2.1 A e AA) em cada tela; o CI ainda instala e desinstala o app."
     }
   ],
   "features": [
@@ -90,7 +92,7 @@
     },
     {
       "title": "Aplicar em paralelo",
-      "desc": "Só nas fotos marcadas, com um worker por núcleo (menos um), progresso, cancelamento e um resumo no fim."
+      "desc": "Só nas fotos marcadas, com uma thread por núcleo (menos um), progresso, cancelamento e um resumo no fim."
     },
     {
       "title": "Originais intocadas",

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CubeLut } from '../../../shared/cube'
+import { compilePreset, type CompiledPreset } from '../../../shared/compile'
+import { parseCube, type CubeLut } from '../../../shared/cube'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import type { PresetInfo } from '../../../shared/ipc'
 import {
@@ -12,7 +13,7 @@ import {
 } from '../../../shared/presets/adjustments'
 import { useLivePreview } from '../hooks/use-live-preview'
 import { call, messageOf } from '../lib/api'
-import { compileForPreview } from '../lib/preview-compile'
+import { beforeUrl } from '../lib/images'
 import { Button } from './button'
 import { Modal } from './modal'
 
@@ -39,10 +40,10 @@ const Preview = ({
 }: {
   hash: string
   showOriginal: boolean
-  compiled: ReturnType<typeof compileForPreview>
+  compiled: CompiledPreset
 }): React.JSX.Element => {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const url = `lume://before/${hash}`
+  const url = beforeUrl(hash)
   const state = useLivePreview(canvas, url, compiled)
   return (
     <div className="bg-ink-950 relative grid min-h-0 flex-1 place-items-center overflow-hidden rounded-lg p-2">
@@ -99,14 +100,15 @@ export const PresetEditor = ({
 
   useEffect(() => {
     if (!preset.cube) return
-    call('presets:cube', { sha256: preset.cube.sha256 }).then(setCube, (e) =>
-      setError(messageOf(e))
+    call('presets_cube', { sha256: preset.cube.sha256 }).then(
+      (bytes) => setCube(parseCube(bytes)),
+      (e) => setError(messageOf(e))
     )
   }, [preset.cube])
 
   const draft = fromAdjustments(adjustments)
   const compiled = useMemo(
-    () => compileForPreview(draft.operations, draft.vignette, cube),
+    () => compilePreset(draft, cube),
     // `draft` is derived from `adjustments`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [adjustments, cube]
@@ -125,7 +127,7 @@ export const PresetEditor = ({
     setSaving(true)
     setError('')
     try {
-      const saved = await call('presets:save', {
+      const saved = await call('presets_save', {
         id: asNew ? undefined : preset.id,
         name: trimmed,
         description:
@@ -143,7 +145,7 @@ export const PresetEditor = ({
 
   const remove = async (): Promise<void> => {
     try {
-      await call('presets:delete', { id: preset.id })
+      await call('presets_delete', { id: preset.id })
       setConfirmDelete(false)
       onDeleted()
     } catch (e) {

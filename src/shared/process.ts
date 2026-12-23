@@ -5,8 +5,8 @@ import { vignetteFactor } from './vignette'
 
 /**
  * LUT, vignette, clipping and truncation in one pass over packed 8-bit RGB,
- * without an intermediate float buffer (a 12 MP photo would need 144 MB).
- * Same result as `finishPixels(applyLut(...))`.
+ * for the live preview without WebGL2. Truncates as `(clip(a, 0, 1) * 255).astype(uint8)`,
+ * like the saved files (`src-tauri/src/color.rs`; `compile.test.ts` compares the two).
  */
 export const processPixels = (
   lut: Lut3d,

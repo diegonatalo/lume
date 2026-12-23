@@ -1,20 +1,18 @@
 {
-  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  "extends": "./tsconfig.base.json",
   "include": [
-    "electron.vite.config.*",
+    "vite.config.*",
     "vitest.config.*",
     "playwright.config.*",
-    "src/main/**/*",
-    "src/preload/**/*",
     "src/shared/**/*",
     "e2e/**/*",
     "scripts/**/*.mts"
   ],
-
   "compilerOptions": {
-    "composite": true,
+    // The end-to-end tests run code inside the page.
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
     // Node runs the scripts directly, so their imports keep the .mts extension.
     "allowImportingTsExtensions": true,
-    "types": ["electron-vite/node", "node"]
+    "types": ["node"]
   }
 }

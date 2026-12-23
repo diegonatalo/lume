@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FolderView, RecentFolder } from '../../../shared/ipc'
 import { call, messageOf } from '../lib/api'
+import { openFolder, pickFolder } from '../lib/folders'
 import { Button } from './button'
 
 type Props = {
@@ -17,7 +18,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
 
   useEffect(() => {
     document.title = 'Lume'
-    call('folder:recent').then(setRecent, () => setRecent([]))
+    call('folder_recent').then(setRecent, () => setRecent([]))
   }, [])
 
   const open = async (load: () => Promise<FolderView | null>): Promise<void> => {
@@ -39,7 +40,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
 
   const forget = async (path: string): Promise<void> => {
     try {
-      setRecent(await call('folder:forget', { path }))
+      setRecent(await call('folder_forget', { path }))
       document.getElementById('pick-folder')?.focus()
     } catch (e) {
       setError(messageOf(e))
@@ -61,7 +62,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
             id="pick-folder"
             variant="primary"
             aria-disabled={busy}
-            onClick={() => open(() => call('folder:pick'))}
+            onClick={() => open(() => pickFolder())}
           >
             Escolher pasta
           </Button>
@@ -87,7 +88,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
               <li key={folder.path} className="flex items-center gap-2 p-2">
                 <button
                   type="button"
-                  onClick={() => open(() => call('folder:open', { path: folder.path }))}
+                  onClick={() => open(() => openFolder(folder.path))}
                   className="hover:bg-ink-800 min-w-0 flex-1 rounded-lg px-3 py-2 text-left"
                 >
                   <span className="block truncate font-medium">{folder.name}</span>

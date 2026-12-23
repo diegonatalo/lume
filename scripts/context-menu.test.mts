@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { commandArguments, parseContextMenu } from './context-menu.mts'
 
-const nsh = readFileSync(join(import.meta.dirname, '..', 'build', 'installer.nsh'), 'utf8')
+const nsh = readFileSync(join(import.meta.dirname, '..', 'src-tauri', 'installer.nsh'), 'utf8')
 
 describe('installer context menu', () => {
   const { install, removed } = parseContextMenu(nsh)
@@ -13,12 +13,12 @@ describe('installer context menu', () => {
       {
         key: 'Software\\Classes\\Directory\\shell\\Lume',
         label: 'Abrir no Lume',
-        command: '"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" "%1"'
+        command: '"$INSTDIR\\${MAINBINARYNAME}.exe" "%1"'
       },
       {
         key: 'Software\\Classes\\Directory\\Background\\shell\\Lume',
         label: 'Abrir no Lume',
-        command: '"$INSTDIR\\${APP_EXECUTABLE_FILENAME}" "%V"'
+        command: '"$INSTDIR\\${MAINBINARYNAME}.exe" "%V"'
       }
     ])
   })

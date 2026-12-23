@@ -1,27 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dhashFromPixels, groupSimilar, hammingDistance } from './similar'
-
-const pixels = (f: (x: number, y: number) => number): number[] =>
-  Array.from({ length: 72 }, (_, i) => f(i % 9, Math.floor(i / 9)))
-
-describe('dhashFromPixels', () => {
-  it('sets a bit where the left pixel is brighter', () => {
-    expect(dhashFromPixels(pixels((x) => 255 - x * 10))).toBe('ffffffffffffffff')
-    expect(dhashFromPixels(pixels((x) => x * 10))).toBe('0000000000000000')
-    expect(dhashFromPixels(pixels((x, y) => (y === 0 && x === 0 ? 200 : 100)))).toBe(
-      '8000000000000000'
-    )
-  })
-
-  it('is the same for a brighter copy', () => {
-    const base = pixels((x, y) => (x * 37 + y * 91) % 200)
-    expect(dhashFromPixels(base.map((v) => v + 40))).toBe(dhashFromPixels(base))
-  })
-
-  it('rejects the wrong number of pixels', () => {
-    expect(() => dhashFromPixels([1, 2, 3])).toThrow()
-  })
-})
+import { groupSimilar, hammingDistance } from './similar'
 
 describe('hammingDistance', () => {
   it('counts differing bits across both halves', () => {

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { FolderView } from '../../shared/ipc'
+import { mockIPC } from '@tauri-apps/api/mocks'
+import type { Channel } from '@tauri-apps/api/core'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { ScannedFolder } from '../../shared/ipc'
 import type { JobSummary } from '../../shared/jobs'
 import { App } from './app'
 
@@ -18,36 +20,28 @@ const summary = (jobId: string, folder: string): JobSummary => ({
   remaining: 0
 })
 
-const view = (path: string, job: FolderView['job'] = null): FolderView => ({
+const view = (path: string, job: ScannedFolder['job'] = null): ScannedFolder => ({
   path,
   name: path,
   photos: [],
   job
 })
 
-const listeners = new Map<string, Set<(payload: unknown) => void>>()
-const emit = (event: string, payload?: unknown): void =>
-  listeners.get(event)?.forEach((listener) => listener(payload))
-let launched: FolderView | null
+// The page subscribes once and keeps its channel.
+let events: Channel<unknown> | undefined
+const emit = (event: string, payload?: unknown): void => events?.onmessage({ event, payload })
+let launched: ScannedFolder | null
 
 beforeEach(() => {
-  listeners.clear()
-  window.lume = {
-    invoke: vi.fn(async (channel: string) => ({
-      ok: true,
-      data: channel === 'folder:launch' ? launched : []
-    })),
-    on: (event: string, listener: (payload: unknown) => void) => {
-      const set = listeners.get(event) ?? new Set()
-      listeners.set(event, set.add(listener))
-      return () => set.delete(listener)
-    }
-  } as unknown as typeof window.lume
+  mockIPC((command, args) => {
+    if (command === 'events_subscribe') events = (args as { events: Channel<unknown> }).events
+    return command === 'folder_launch' ? launched : []
+  })
 })
 
 afterEach(cleanup)
 
-const launch = async (folder: FolderView): Promise<void> => {
+const launch = async (folder: ScannedFolder): Promise<void> => {
   launched = folder
   await act(async () => emit('folder:launch-requested'))
 }

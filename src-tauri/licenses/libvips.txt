@@ -1,0 +1,14 @@
+Lume uses libvips (libvips-42.dll, in this folder's parent) to read and write images.
+
+libvips is free software under the GNU Lesser General Public License, version 2.1 or later
+(LGPL-2.1-or-later). It is a separate file, loaded when the app starts, and you may replace it
+with a compatible build of your own.
+
+The file comes unmodified from the npm package @img/sharp-libvips-win32-x64, built from the
+sources and scripts at https://github.com/lovell/sharp-libvips and
+https://github.com/libvips/libvips. That package bundles other libraries (aom, cairo, exif,
+expat, ffi, fontconfig, freetype, fribidi, glib, harfbuzz, heif, highway, imagequant, lcms,
+mozjpeg, pango, pixman, png, rsvg, tiff, uhdr, webp, xml2, zlib-ng and others), each under its
+own license, listed at https://github.com/lovell/sharp-libvips#licensing.
+
+License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html

@@ -3,7 +3,7 @@ import type { AxeResults } from 'axe-core'
 import { expect, type Page } from '@playwright/test'
 
 // Adapted from standard-kit/templates/e2e/axe.ts. `@axe-core/playwright` opens a
-// new page to merge frame results, which Electron does not support, so axe-core
+// new page to merge frame results, which WebView2 does not support, so axe-core
 // is injected and run in the window itself (page.evaluate is not subject to the CSP).
 const AXE_SOURCE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
 

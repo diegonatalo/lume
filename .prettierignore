@@ -1,13 +1,12 @@
 out
 dist
 pnpm-lock.yaml
-LICENSE.md
+LICENSE
 tsconfig.json
 tsconfig.*.json
 README.md
 docs/assets
-src/**/fixtures
-docs/assets
-LICENSE
 docs/readme
-src/main/fixtures
+src-tauri/target
+src-tauri/gen
+src-tauri/fixtures

@@ -6,7 +6,7 @@
  *
  * The references were then made once with the approved script (feed-dark skill):
  *
- *   python -P %USERPROFILE%\.claude\skills\feed-dark\dark.py src/main/fixtures/sources src/main/fixtures/dark-aesthetic
+ *   python -P %USERPROFILE%\.claude\skills\feed-dark\dark.py src-tauri/fixtures/sources src-tauri/fixtures/dark-aesthetic
  *
  * Regenerate the references only if the sources change, never to make the test pass.
  */
@@ -14,7 +14,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp, { type Sharp } from 'sharp'
 
-const out = join(import.meta.dirname, '../src/main/fixtures/sources')
+const out = join(import.meta.dirname, '../src-tauri/fixtures/sources')
 mkdirSync(out, { recursive: true })
 
 const random = (seed: number): (() => number) => {
