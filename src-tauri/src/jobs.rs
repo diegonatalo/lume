@@ -24,7 +24,7 @@ use crate::manifest::{Manifest, ManifestEntry};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
 use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
 use crate::presets::Preset;
-use crate::scan::ScannedPhoto;
+use crate::scan::Scan;
 use crate::vips::ImageError;
 
 /// Attempts to save the manifest at the end of a run, when the last write failed.
@@ -108,6 +108,7 @@ pub struct JobSummary {
     pub copied: usize,
     /// Already done in an earlier run with the same original and preset version.
     pub skipped: usize,
+    /// With the photos that could not even be read. All the counts add up to what was asked for.
     pub failed: Vec<JobFailure>,
     pub canceled: bool,
     /// Left undone because of the cancel.
@@ -159,6 +160,8 @@ impl EditError {
 }
 
 const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
+const GONE: &str = "A foto não está mais na pasta.";
+const UNREADABLE: &str = "Sem permissão para ler esta foto ou ela está em uso por outro programa.";
 
 /// Windows: another program has the file open.
 fn is_locked(error: &io::Error) -> bool {
@@ -190,7 +193,7 @@ fn output_failed(error: io::Error) -> AppError {
 /// Why a photo could not be opened, for the person.
 fn describe_read(error: &io::Error) -> &'static str {
     match error.kind() {
-        io::ErrorKind::NotFound => "A foto não está mais na pasta.",
+        io::ErrorKind::NotFound => GONE,
         io::ErrorKind::PermissionDenied => "Sem permissão para ler esta foto.",
         _ if is_locked(error) => "A foto está em uso por outro programa.",
         _ => "Não foi possível ler esta foto.",
@@ -317,7 +320,7 @@ impl Jobs {
         folder: &Path,
         request: &JobRequest,
         setup: Setup,
-        scan: impl FnOnce() -> io::Result<Vec<ScannedPhoto>>,
+        scan: impl FnOnce() -> io::Result<Scan>,
         listener: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> AppResult<JobStart> {
         let preset = setup.preset;
@@ -331,18 +334,26 @@ impl Jobs {
 
         // Before anything slow, so a double click cannot start two runs.
         let reservation = self.reserve(folder)?;
-        let photos = scan()?;
+        let Scan { photos, unreadable } = scan()?;
         let by_name: HashMap<_, _> = photos.iter().map(|p| (p.name.as_str(), p)).collect();
         let mut seen = HashSet::new();
-        let included: Vec<_> = request
-            .include
-            .iter()
-            .filter(|name| seen.insert(name.as_str()))
-            .filter_map(|name| by_name.get(name.as_str()))
-            .map(|p| PlanPhoto { name: p.name.clone(), hash: p.hash.clone() })
-            .collect();
+        let (mut included, mut failed) = (vec![], vec![]);
+        for name in request.include.iter().filter(|name| seen.insert(name.as_str())) {
+            if let Some(photo) = by_name.get(name.as_str()) {
+                included.push(PlanPhoto { name: photo.name.clone(), hash: photo.hash.clone() });
+            } else {
+                let message = if unreadable.contains(name) { UNREADABLE } else { GONE };
+                failed.push(JobFailure { name: name.clone(), message: message.into() });
+            }
+        }
         if included.is_empty() {
-            return Err(AppError::new("nothing-selected", "Nenhuma foto selecionada."));
+            return Err(if failed.is_empty() {
+                AppError::new("nothing-selected", "Nenhuma foto selecionada.")
+            } else {
+                let message = "Nenhuma das fotos selecionadas pôde ser lida. Veja se elas \
+                    continuam na pasta e se não estão em uso por outro programa.";
+                AppError::new("nothing-readable", message)
+            });
         }
 
         let output_dir = folder.join(&output_name);
@@ -361,7 +372,7 @@ impl Jobs {
             manifest: manifest.as_ref(),
             preset: &preset_ref,
             output_files: &files,
-            folder_names: &photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            folder_names: &photos.into_iter().map(|p| p.name).chain(unreadable).collect::<Vec<_>>(),
             redo_all: request.choice == Some(JobChoice::RedoAll),
         });
         let (tasks, skipped) = match planned {
@@ -401,7 +412,7 @@ impl Jobs {
                 rendered: 0,
                 copied: 0,
                 done: 0,
-                failed: vec![],
+                failed,
             }),
             listener: Box::new(listener),
         };
@@ -615,11 +626,10 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
-    use std::os::windows::fs::OpenOptionsExt;
     use std::sync::mpsc::Sender;
 
     use super::*;
-    use crate::files::test_support::{names, source};
+    use crate::files::test_support::{lock, names, source};
     use crate::images::facts;
     use crate::presets::{Operation, built_in};
     use crate::scan::Scanner;
@@ -677,12 +687,12 @@ mod tests {
             lines
         }
 
-        /// Everything in the folder.
+        /// Every photo in the folder.
         fn everything(&self) -> JobRequest {
             JobRequest {
                 folder: String::new(),
                 preset_id: self.preset.id.clone(),
-                include: names(self.dir.path()),
+                include: file_names(self.dir.path()).unwrap(),
                 choice: None,
                 output_name: None,
             }
@@ -849,10 +859,10 @@ mod tests {
     fn applies_only_to_the_photos_included_in_the_order_given() {
         let mut env = env();
         env.threads = 1;
-        // The unknown name and the repeated one change nothing.
+        // The repeated name changes nothing; the unknown one is only accounted for.
         let names = ["tones.webp", "gradient.png", "../scene.jpg", "tones.webp"];
         let (_, progress, summary) = env.apply(&include(env.everything(), &names));
-        assert_eq!(counts(&summary), [2, 0, 0, 0, 0]);
+        assert_eq!(counts(&summary), [2, 0, 0, 1, 0]);
         let order: Vec<_> = progress.iter().map(|p| p.current.as_str()).collect();
         assert_eq!(order, ["tones.webp", "gradient.png"]);
         assert_eq!(env.outputs(), [".lume.json", "gradient.jpg", "tones.jpg"]);
@@ -963,9 +973,23 @@ mod tests {
         assert_eq!(env.entries().len(), 3);
     }
 
-    /// Opens a file so that nobody else can.
-    fn lock(path: &Path) -> fs::File {
-        fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
+    #[test]
+    fn accounts_for_every_photo_asked_for_even_the_ones_it_could_not_read() {
+        let env = env();
+        let names = ["gradient.png", "scene.jpg", "gone.jpg"];
+        let request = include(env.everything(), &names);
+        let locked = lock(&env.dir.path().join("scene.jpg"));
+        let summary = env.apply(&request).2;
+        assert_eq!(counts(&summary), [1, 0, 0, 2, 0]);
+        let failed =
+            |name: &str, message: &str| JobFailure { name: name.into(), message: message.into() };
+        assert_eq!(summary.failed, [failed("scene.jpg", UNREADABLE), failed("gone.jpg", GONE)]);
+
+        // None at all: nothing runs.
+        let alone = include(env.everything(), &["scene.jpg"]);
+        assert_eq!(env.refused(&alone).unwrap_err().code, "nothing-readable");
+        drop(locked);
+        assert_eq!(counts(&env.apply(&request).2), [1, 0, 1, 1, 0]);
     }
 
     #[test]

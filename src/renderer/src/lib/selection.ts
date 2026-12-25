@@ -40,13 +40,17 @@ export const mergeSelection = (
   )
 }
 
-/** "2 fotos novas e 1 removida", or null when the names did not change. */
+/**
+ * "2 fotos novas e 1 removida", or null when the names did not change. A photo that is there but
+ * could not be read now was not removed.
+ */
 export const describeFolderChange = (
   before: readonly GalleryPhoto[],
-  after: readonly GalleryPhoto[]
+  after: readonly GalleryPhoto[],
+  unreadable: readonly string[] = []
 ): string | null => {
   const old = new Set(before.map((p) => p.name))
-  const now = new Set(after.map((p) => p.name))
+  const now = new Set([...after.map((p) => p.name), ...unreadable])
   const added = after.filter((p) => !old.has(p.name)).length
   const removed = before.filter((p) => !now.has(p.name)).length
   const parts: string[] = []

@@ -15,6 +15,8 @@ export type ScannedFolder = {
   path: string
   name: string
   photos: ScannedPhoto[]
+  /** Names of the photos that could not be opened (in use, no permission), left out of `photos`. */
+  unreadable: string[]
   /** The run in progress in this folder, if any. */
   job: RunningJob | null
 }

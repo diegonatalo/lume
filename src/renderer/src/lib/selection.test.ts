@@ -73,6 +73,13 @@ describe('describeFolderChange', () => {
     expect(describeFolderChange([a, b], [a, c])).toBe('Pasta atualizada: 1 foto nova e 1 removida.')
   })
 
+  it('does not call removed a photo that is there but could not be read', () => {
+    expect(describeFolderChange([a, b], [a], ['b.jpg'])).toBeNull()
+    expect(describeFolderChange([a, b, c], [a], ['b.jpg'])).toBe(
+      'Pasta atualizada: 1 foto removida.'
+    )
+  })
+
   it('is null when only contents changed', () => {
     expect(describeFolderChange([a], [{ ...a, hash: 'b'.repeat(64) }])).toBeNull()
   })

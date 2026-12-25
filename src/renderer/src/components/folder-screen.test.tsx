@@ -26,9 +26,9 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-const show = (): void => {
+const show = (unreadable: string[] = []): void => {
   const photo = { name: 'a.jpg', size: 1, hash: 'a'.repeat(64), lumeMark: null, dhash: null }
-  const folder = { path: 'C:\\fotos', name: 'fotos', photos: [photo], job: null }
+  const folder = { path: 'C:\\fotos', name: 'fotos', photos: [photo], unreadable, job: null }
   render(
     <FolderScreen
       folder={toFolderView(folder)}
@@ -39,6 +39,20 @@ const show = (): void => {
     />
   )
 }
+
+describe('photos that could not be read', () => {
+  it('says how many and which ones', () => {
+    show(['b.jpg', 'c.jpg'])
+    expect(screen.getByRole('status')).toHaveTextContent(/^2 fotos não puderam ser lidas/)
+    expect(screen.getByText('b.jpg')).toBeInTheDocument()
+    expect(screen.getByText('c.jpg')).toBeInTheDocument()
+  })
+
+  it('says nothing when all of them were', () => {
+    show()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+})
 
 describe('applying to a folder with another name', () => {
   it('redoes everything in the folder the person named', async () => {

@@ -13,7 +13,7 @@ import {
   selectedInOrder,
   toggle
 } from '../lib/selection'
-import { countLabel, summaryText } from '../lib/summary'
+import { countLabel, summaryText, unreadableText } from '../lib/summary'
 import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
@@ -50,6 +50,7 @@ export const FolderScreen = ({
   // The folder is watched: the list follows photos added or removed on disk.
   const [photos, setPhotos] = useState(folder.photos)
   const photosRef = useRef(photos)
+  const [unreadable, setUnreadable] = useState(folder.unreadable)
   const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
@@ -95,8 +96,9 @@ export const FolderScreen = ({
       const before = photosRef.current
       photosRef.current = view.photos
       setPhotos(view.photos)
+      setUnreadable(view.unreadable)
       setSelection((selected) => mergeSelection(before, selected, view.photos))
-      const change = describeFolderChange(before, view.photos)
+      const change = describeFolderChange(before, view.photos, view.unreadable)
       if (change) setStatus(change)
     })
   }, [folder.path])
@@ -327,7 +329,20 @@ export const FolderScreen = ({
               pelo Lume: o efeito vai se somar à edição anterior.
             </span>
           )}
+          {unreadable.length > 0 && (
+            <span className="mt-1 block text-amber-200">{unreadableText(unreadable.length)}</span>
+          )}
         </div>
+        {unreadable.length > 0 && (
+          <details className="text-sm">
+            <summary className="cursor-pointer">Ver as fotos que não foram lidas</summary>
+            <ul className="text-ink-300 mt-1 max-h-40 list-disc overflow-y-auto pl-5">
+              {unreadable.map((name) => (
+                <li key={name}>{name}</li>
+              ))}
+            </ul>
+          </details>
+        )}
         <div role="alert" className="text-sm text-red-300">
           {error}
         </div>
@@ -350,7 +365,7 @@ export const FolderScreen = ({
         )}
       </section>
 
-      {photos.length === 0 ? (
+      {photos.length === 0 && unreadable.length === 0 ? (
         <p className="text-ink-300 px-6">
           Nenhuma foto nesta pasta. O Lume lê JPEG, PNG, WebP e AVIF que estejam direto na pasta
           (não nas subpastas).

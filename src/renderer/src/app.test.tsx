@@ -24,6 +24,7 @@ const view = (path: string, job: ScannedFolder['job'] = null): ScannedFolder => 
   path,
   name: path,
   photos: [],
+  unreadable: [],
   job
 })
 

@@ -54,6 +54,8 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 pub mod test_support {
+    use std::fs::{File, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
     use std::path::{Path, PathBuf};
 
     pub fn fixtures() -> PathBuf {
@@ -62,6 +64,11 @@ pub mod test_support {
 
     pub fn source(name: &str) -> PathBuf {
         fixtures().join("sources").join(name)
+    }
+
+    /// Opens a file so that nobody else can, while the result lives.
+    pub fn lock(path: &Path) -> File {
+        OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
     }
 
     /// Names in a folder, sorted.
