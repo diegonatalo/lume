@@ -32,7 +32,12 @@ type Props = {
 
 type Dialog =
   | { kind: 'compare'; photo: GalleryPhoto }
-  | { kind: 'preset-changed'; result: Extract<JobStartResult, { kind: 'preset-changed' }> }
+  | {
+      kind: 'preset-changed'
+      result: Extract<JobStartResult, { kind: 'preset-changed' }>
+      /** The folder the person named, if any: redoing everything goes there again. */
+      outputName?: string
+    }
   | { kind: 'output-taken'; outputName: string }
 
 export const FolderScreen = ({
@@ -148,7 +153,7 @@ export const FolderScreen = ({
         setStatus('')
         setDialog(
           result.kind === 'preset-changed'
-            ? { kind: 'preset-changed', result }
+            ? { kind: 'preset-changed', result, outputName: extra.outputName }
             : { kind: 'output-taken', outputName: result.outputName }
         )
       }
@@ -363,7 +368,7 @@ export const FolderScreen = ({
           currentVersion={preset.version}
           previousVersions={dialog.result.previousVersions}
           newFolderName={dialog.result.newFolderName}
-          onRedoAll={() => start({ choice: 'redo-all' })}
+          onRedoAll={() => start({ choice: 'redo-all', outputName: dialog.outputName })}
           onNewFolder={() => start({ choice: 'new-folder' })}
           onClose={() => setDialog(null)}
         />
