@@ -23,7 +23,9 @@ use crate::folders::folder_key;
 use crate::images::lume_mark;
 use crate::manifest::{Manifest, ManifestEntry, Pending};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
-use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
+use crate::plan::{
+    OriginalsChoice, Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name,
+};
 use crate::presets::Preset;
 use crate::scan::Scan;
 use crate::vips::ImageError;
@@ -48,6 +50,8 @@ pub struct JobRequest {
     pub include: Vec<String>,
     /// Answer to a previous `preset-changed`.
     pub choice: Option<JobChoice>,
+    /// Answer to a previous `originals-changed`.
+    pub originals: Option<OriginalsChoice>,
     /// Output folder name the person typed after `output-taken`.
     pub output_name: Option<String>,
 }
@@ -65,6 +69,11 @@ pub enum JobStart {
     PresetChanged {
         previous_versions: Vec<u64>,
         new_folder_name: String,
+    },
+    /// These files of the output folder were made from other originals than the ones now under
+    /// the same names.
+    OriginalsChanged {
+        outputs: Vec<String>,
     },
     /// A folder with that name exists and was not made by Lume (or belongs to another preset).
     OutputTaken {
@@ -308,9 +317,10 @@ fn file_names(dir: &Path) -> io::Result<Vec<String>> {
 
 /// The files of a run that the manifest does not know yet.
 fn expected_outputs(manifest: &Manifest, tasks: &[Task]) -> Vec<Pending> {
-    let entries = manifest.entries.iter().map(|e| &e.source);
-    let known: HashSet<_> = entries.chain(manifest.pending.iter().map(|p| &p.source)).collect();
-    let new = tasks.iter().filter(|t| !known.contains(&t.source));
+    let entries = manifest.entries.iter().map(|e| (&e.source, &e.output));
+    let pending = manifest.pending.iter().map(|p| (&p.source, &p.output));
+    let known: HashSet<_> = entries.chain(pending).collect();
+    let new = tasks.iter().filter(|t| !known.contains(&(&t.source, &t.output)));
     new.map(|t| Pending { source: t.source.clone(), output: t.output.clone() }).collect()
 }
 
@@ -409,12 +419,16 @@ impl Jobs {
             output_files: &files,
             folder_names: &folder_names,
             redo_all: request.choice == Some(JobChoice::RedoAll),
+            originals: request.originals,
         });
         let (tasks, skipped) = match planned {
             Plan::Run { tasks, skipped } => (tasks, skipped),
             Plan::PresetChanged { previous_versions } => {
                 let new_folder_name = versioned_folder_name(&preset.id, preset.version);
                 return Ok(JobStart::PresetChanged { previous_versions, new_folder_name });
+            }
+            Plan::OriginalsChanged { outputs } => {
+                return Ok(JobStart::OriginalsChanged { outputs });
             }
         };
 
@@ -748,6 +762,7 @@ mod tests {
                 preset_id: self.preset.id.clone(),
                 include: file_names(self.dir.path()).unwrap(),
                 choice: None,
+                originals: None,
                 output_name: None,
             }
         }
@@ -856,13 +871,40 @@ mod tests {
         assert_eq!(fs::metadata(env.out("gradient.jpg")).unwrap().modified().unwrap(), before);
     }
 
+    fn answered(request: JobRequest, originals: OriginalsChoice) -> JobRequest {
+        JobRequest { originals: Some(originals), ..request }
+    }
+
     #[test]
-    fn redoes_only_an_original_that_changed() {
+    fn redoes_only_an_original_that_changed_once_the_person_agrees() {
         let env = env();
         env.apply_all();
+        let before = fs::read(env.out("gradient.jpg")).unwrap();
         env.add("noise.png", "gradient.png");
-        assert_eq!(counts(&env.apply_all()), [1, 0, 2, 0, 0]);
+        let asked = JobStart::OriginalsChanged { outputs: vec!["gradient.jpg".into()] };
+        assert_eq!(env.refused(&env.everything()).unwrap(), asked);
+        assert_eq!(fs::read(env.out("gradient.jpg")).unwrap(), before);
+        assert_eq!(env.jobs.current(env.dir.path()), None);
+
+        let replace = answered(env.everything(), OriginalsChoice::Replace);
+        assert_eq!(counts(&env.apply(&replace).2), [1, 0, 2, 0, 0]);
         assert!(env.entries().contains(&"gradient.png > gradient.jpg".into()));
+        assert_ne!(fs::read(env.out("gradient.jpg")).unwrap(), before);
+        assert_eq!(env.outputs().len(), 4);
+    }
+
+    #[test]
+    fn keeps_the_edit_of_another_photo_under_the_same_name() {
+        let env = env();
+        env.apply_all();
+        let before = fs::read(env.out("gradient.jpg")).unwrap();
+        env.add("noise.png", "gradient.png");
+        let keep = answered(env.everything(), OriginalsChoice::Keep);
+        assert_eq!(counts(&env.apply(&keep).2), [1, 0, 2, 0, 0]);
+        assert_eq!(fs::read(env.out("gradient.jpg")).unwrap(), before);
+        assert!(env.entries().contains(&"gradient.png > gradient-2.jpg".into()));
+        // From now on there is nothing to ask.
+        assert_eq!(counts(&env.apply_all()), [0, 0, 3, 0, 0]);
     }
 
     #[test]
@@ -890,7 +932,8 @@ mod tests {
                 Err(io::Error::other("disk busy").into())
             }
         });
-        let (_, _, summary) = env.apply(&include(env.everything(), &["scene.jpg", "twin.png"]));
+        let both = include(env.everything(), &["scene.jpg", "twin.png"]);
+        let (_, _, summary) = env.apply(&answered(both, OriginalsChoice::Replace));
         assert_eq!(counts(&summary), [1, 0, 0, 1, 0]);
         assert_eq!(summary.failed[0].name, "scene.jpg");
         assert_eq!(fs::read(env.out("scene.jpg")).unwrap(), before);
@@ -1057,6 +1100,26 @@ mod tests {
     }
 
     #[test]
+    fn makes_no_second_copy_of_a_kept_edit_after_the_app_is_killed() {
+        let mut env = env();
+        env.apply_all();
+        env.add("noise.png", "gradient.png");
+        let started = Arc::new(Mutex::new(vec![]));
+        let (first, path) = (started.clone(), env.out(MANIFEST_NAME));
+        env.edit = Arc::new(move |source, output, compiled| {
+            *first.lock().unwrap() = fs::read(&path).unwrap();
+            edit_to(source, output, compiled)
+        });
+        let keep = answered(env.everything(), OriginalsChoice::Keep);
+        env.apply(&keep);
+        let files = env.outputs();
+        fs::write(env.out(MANIFEST_NAME), &*started.lock().unwrap()).unwrap();
+        env.apply(&keep);
+        assert_eq!(env.outputs(), files);
+        assert_eq!(env.manifest().pending, []);
+    }
+
+    #[test]
     fn leaves_alone_a_file_put_in_the_place_of_one_never_written() {
         let env = env();
         env.apply(&include(env.everything(), &["scene.jpg"]));
@@ -1217,5 +1280,7 @@ mod tests {
             json(changed),
             r#"{"kind":"preset-changed","newFolderName":"z","previousVersions":[1]}"#
         );
+        let originals = JobStart::OriginalsChanged { outputs: vec!["a.jpg".into()] };
+        assert_eq!(json(originals), r#"{"kind":"originals-changed","outputs":["a.jpg"]}"#);
     }
 }

@@ -74,3 +74,60 @@ describe('applying to a folder with another name', () => {
     expect(requests[2]).toMatchObject({ choice: 'redo-all', outputName: 'dark-feed' })
   })
 })
+
+describe('applying when an original changed under the same name', () => {
+  const asked: JobStartResult = { kind: 'originals-changed', outputs: ['a.jpg'] }
+  const started: JobStartResult = {
+    kind: 'started',
+    jobId: 'j1',
+    outputName: 'dark-aesthetic',
+    total: 1,
+    skipped: 0
+  }
+
+  it.each([
+    ['Manter a antiga e gravar a nova com outro nome', 'keep'],
+    ['Substituir pela nova', 'replace']
+  ])('asks, and "%s" answers', async (button, originals) => {
+    answers = [asked, started]
+    const user = userEvent.setup()
+    show()
+    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Substituir a edição antiga?' })
+    expect(dialog).toHaveTextContent('a.jpg')
+    expect(requests).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: button }))
+    expect(requests).toHaveLength(2)
+    expect(requests[1]).toMatchObject({ originals })
+  })
+
+  it('changes nothing when the person cancels', async () => {
+    answers = [asked]
+    const user = userEvent.setup()
+    show()
+    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(requests).toHaveLength(1)
+  })
+
+  it('remembers what was answered before about the version of the preset', async () => {
+    answers = [
+      { kind: 'preset-changed', previousVersions: [1], newFolderName: 'dark-aesthetic-v2' },
+      asked,
+      started
+    ]
+    const user = userEvent.setup()
+    show()
+    await user.click(screen.getByRole('button', { name: 'Aplicar' }))
+    await user.click(await screen.findByRole('button', { name: 'Refazer todas na mesma pasta' }))
+    await user.click(await screen.findByRole('button', { name: 'Substituir pela nova' }))
+    expect(requests[2]).toMatchObject({ choice: 'redo-all', originals: 'replace' })
+  })
+})
+
+it('says that the copies leave without the data of the camera', () => {
+  show()
+  expect(screen.getByText(/sem data, câmera, localização e autoria/)).toBeInTheDocument()
+})
