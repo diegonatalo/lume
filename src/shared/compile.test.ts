@@ -3,6 +3,7 @@ import compat from '../../src-tauri/fixtures/compat.json'
 import { compilePreset } from './compile'
 import { parseCube, sampleCube, type CubeLut } from './cube'
 import { compileLut, sampleLut } from './lut'
+import type { Rgb } from './presets/operations'
 import type { Preset } from './presets/schema'
 import { processPixels } from './process'
 
@@ -42,6 +43,28 @@ describe('compilePreset with a cube', () => {
     const [r, g, b] = sampleLut(lut, 0.8, 0.2, 0.4)
     expect(r).toBeCloseTo(g, 5)
     expect(g).toBeCloseTo(b, 5)
+  })
+
+  // The same case as in `src-tauri/src/color.rs`.
+  it.each([
+    [2, 33],
+    [17, 33],
+    [25, 49],
+    [32, 63],
+    [33, 33],
+    [64, 64]
+  ])('keeps every node of a cube of %i', (size, expected) => {
+    const strong = ([r, g, b]: Rgb): Rgb => [r ** 0.3, g ** 3, Math.sin(b * 9) / 2 + 0.5]
+    const cube = { ...compileLut(strong, size), domainMin: [0, 0, 0], domainMax: [1, 1, 1] }
+    const { lut } = compilePreset({ operations: [] }, cube as CubeLut)
+    expect(lut.size).toBe(expected)
+    let max = 0
+    for (let i = 0; i < 4000; i++) {
+      const c = [i % 256, (i * 97) % 256, (i * i * 31) % 256].map((v) => v / 255) as Rgb
+      const direct = sampleCube(cube as CubeLut, c)
+      sampleLut(lut, ...c).forEach((v, k) => (max = Math.max(max, Math.abs(v - direct[k]) * 255)))
+    }
+    expect(max).toBeLessThan(0.01)
   })
 })
 

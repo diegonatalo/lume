@@ -48,6 +48,10 @@ pub struct CubeRef {
     /// Name of the file the person imported (for display).
     pub file: String,
     pub sha256: String,
+    /// The version of the preset already counts the change of LUT size after 0.2.0
+    /// (`PresetStore::user_presets`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aligned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

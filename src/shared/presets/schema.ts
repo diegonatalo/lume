@@ -42,6 +42,8 @@ export type CubeRef = {
   /** Name of the file the user imported (for display). */
   file: string
   sha256: string
+  /** Kept by the app (`src-tauri/src/presets.rs`). */
+  aligned?: boolean
 }
 
 /** What the editor sends to save a preset: the app assigns the id (when new) and the version. */
