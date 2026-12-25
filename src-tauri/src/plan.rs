@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use serde::Deserialize;
+
 use crate::manifest::{Manifest, ManifestEntry};
 use crate::naming::{name_key, unique_output_name};
 
@@ -37,6 +39,17 @@ pub struct Task {
     pub copy_from: Option<String>,
 }
 
+/// What to do with the edit of a photo whose name now belongs to another original: the same photo
+/// corrected or another one, only the person knows.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OriginalsChoice {
+    /// Write the new edit over the old one.
+    Replace,
+    /// Leave the old edit alone and write the new one under a free name.
+    Keep,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Plan {
     Run {
@@ -46,6 +59,9 @@ pub enum Plan {
     },
     /// The folder holds results of another version of the preset: the person decides.
     PresetChanged { previous_versions: Vec<u64> },
+    /// These files were made from other originals than the ones now under the same names: the
+    /// person decides.
+    OriginalsChanged { outputs: Vec<String> },
 }
 
 pub struct PlanInput<'a> {
@@ -59,6 +75,8 @@ pub struct PlanInput<'a> {
     pub folder_names: &'a [String],
     /// The person chose to redo everything made with another version.
     pub redo_all: bool,
+    /// The answer to a previous `OriginalsChanged`.
+    pub originals: Option<OriginalsChoice>,
 }
 
 pub fn plan(input: &PlanInput) -> Plan {
@@ -85,12 +103,30 @@ pub fn plan(input: &PlanInput) -> Plan {
     // Written by a run that was interrupted before it could record them.
     let pending = input.manifest.map_or(&[][..], |m| &m.pending);
     taken.extend(pending.iter().map(|p| name_key(&p.output)));
-    let promised = |photo: &PlanPhoto| {
-        let entry = by_source.get(photo.name.as_str()).map(|e| &e.output);
-        entry.or_else(|| pending.iter().find(|p| p.source == photo.name).map(|p| &p.output))
-    };
 
     let entry_of = |photo: &PlanPhoto| by_source.get(photo.name.as_str()).copied();
+    // The file made from the original that had this name before.
+    let edit_of_another = |photo: &PlanPhoto| {
+        entry_of(photo)
+            .filter(|e| e.source_hash != photo.hash && on_disk.contains(&name_key(&e.output)))
+            .map(|e| &e.output)
+    };
+    let changed: Vec<_> = photos.iter().filter_map(edit_of_another).cloned().collect();
+    if !changed.is_empty() && input.originals.is_none() {
+        return Plan::OriginalsChanged { outputs: changed };
+    }
+    let kept: HashSet<String> = match input.originals {
+        Some(OriginalsChoice::Keep) => changed.iter().map(|output| name_key(output)).collect(),
+        _ => HashSet::new(),
+    };
+    let promised = |photo: &PlanPhoto| {
+        let entry = entry_of(photo).map(|e| &e.output);
+        entry
+            .into_iter()
+            .chain(pending.iter().filter(|p| p.source == photo.name).map(|p| &p.output))
+            .find(|output| !kept.contains(&name_key(output)))
+    };
+
     let is_up_to_date = |photo: &PlanPhoto| {
         entry_of(photo).is_some_and(|e| {
             e.source_hash == photo.hash && preset.made(e) && on_disk.contains(&name_key(&e.output))
@@ -103,6 +139,7 @@ pub fn plan(input: &PlanInput) -> Plan {
         .iter()
         .filter(|p| !is_up_to_date(p))
         .filter_map(|p| entry_of(p).map(|e| name_key(&e.output)))
+        .filter(|output| !kept.contains(output))
         .collect();
 
     // Output of a finished, current edit per original hash: a duplicate can copy it.
@@ -174,11 +211,13 @@ mod tests {
         entries: Vec<ManifestEntry>,
         files: &'a [&'a str],
         redo_all: bool,
+        originals: Option<OriginalsChoice>,
         preset: PresetRef,
     }
 
     fn case<'a>(photos: &'a [(&'a str, char)]) -> Case<'a> {
-        Case { photos, entries: vec![], files: &[], redo_all: false, preset: preset() }
+        let (entries, originals) = (vec![], None);
+        Case { photos, entries, files: &[], redo_all: false, originals, preset: preset() }
     }
 
     impl Case<'_> {
@@ -197,6 +236,7 @@ mod tests {
                 output_files: &self.files.iter().map(|f| f.to_string()).collect::<Vec<_>>(),
                 folder_names: &photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
                 redo_all: self.redo_all,
+                originals: self.originals,
             })
         }
 
@@ -234,8 +274,39 @@ mod tests {
     fn redoes_only_the_original_that_changed_keeping_its_output_name() {
         let entries = vec![entry("a.png", '1', "a-7.jpg"), entry("b.png", '2', "b.jpg")];
         let files = &["a-7.jpg", "b.jpg"];
-        let changed = Case { entries, files, ..case(&[("a.png", '9'), ("b.png", '2')]) };
+        let originals = Some(OriginalsChoice::Replace);
+        let changed = Case { entries, files, originals, ..case(&[("a.png", '9'), ("b.png", '2')]) };
         assert_eq!(changed.run(), lines(&["a.png > a-7.jpg"], 1));
+    }
+
+    #[test]
+    fn asks_before_replacing_the_edit_of_another_original() {
+        let edited = || Case {
+            entries: vec![entry("a.png", '1', "a.jpg"), entry("b.png", '2', "b.jpg")],
+            files: &["a.jpg", "b.jpg"],
+            ..case(&[("a.png", '9'), ("b.png", '2'), ("c.png", '3')])
+        };
+        assert_eq!(edited().plan(), Plan::OriginalsChanged { outputs: vec!["a.jpg".into()] });
+        // Redoing what another version made does not answer for the originals.
+        let redo = Case { redo_all: true, ..edited() };
+        assert_eq!(redo.plan(), Plan::OriginalsChanged { outputs: vec!["a.jpg".into()] });
+        let keep = Case { originals: Some(OriginalsChoice::Keep), ..edited() };
+        assert_eq!(keep.run(), lines(&["a.png > a-2.jpg", "c.png > c.jpg"], 1));
+        // There is nothing to replace.
+        assert_eq!(
+            Case { files: &["b.jpg"], ..edited() }.run(),
+            lines(&["a.png > a.jpg", "c.png > c.jpg"], 1)
+        );
+    }
+
+    #[test]
+    fn copies_the_edit_it_keeps_to_the_same_photo_under_a_new_name() {
+        // a.png became z.png, and another photo took its name.
+        let entries = vec![entry("a.png", '1', "a.jpg")];
+        let originals = Some(OriginalsChoice::Keep);
+        let photos = &[("a.png", '9'), ("z.png", '1')];
+        let kept = Case { entries, files: &["a.jpg"], originals, ..case(photos) };
+        assert_eq!(kept.run(), lines(&["a.png > a-2.jpg", "z.png > z.jpg < a.jpg"], 0));
     }
 
     #[test]
@@ -257,7 +328,9 @@ mod tests {
         let entries =
             vec![entry("foto.jpg", '1', "foto.jpg"), entry("foto.png", '2', "foto-2.jpg")];
         let files = &["foto.jpg", "foto-2.jpg"];
-        let later = Case { entries, files, ..case(&[("foto.jpg", '1'), ("foto.png", '3')]) };
+        let originals = Some(OriginalsChoice::Replace);
+        let photos = &[("foto.jpg", '1'), ("foto.png", '3')];
+        let later = Case { entries, files, originals, ..case(photos) };
         assert_eq!(later.run(), lines(&["foto.png > foto-2.jpg"], 1));
     }
 
@@ -290,6 +363,7 @@ mod tests {
                 output_files: &["a.jpg".into()],
                 folder_names: &["a.png".into(), "a.webp".into()],
                 redo_all: false,
+                originals: None,
             });
             let Plan::Run { tasks, .. } = planned else { panic!("expected a run") };
             tasks[0].output.clone()
@@ -319,7 +393,8 @@ mod tests {
         // a.png and b.png swapped names since the last run.
         let entries = vec![entry("a.png", '1', "a.jpg"), entry("b.png", '2', "b.jpg")];
         let files = &["a.jpg", "b.jpg"];
-        let swapped = Case { entries, files, ..case(&[("a.png", '2'), ("b.png", '1')]) };
+        let originals = Some(OriginalsChoice::Replace);
+        let swapped = Case { entries, files, originals, ..case(&[("a.png", '2'), ("b.png", '1')]) };
         assert_eq!(swapped.run(), lines(&["a.png > a.jpg", "b.png > b.jpg"], 0));
     }
 
@@ -328,7 +403,8 @@ mod tests {
         // a.png became c.png, and a new photo took the name a.png.
         let entries = vec![entry("a.png", '1', "a.jpg")];
         let photos = &[("a.png", '9'), ("c.png", '1')];
-        let renamed = Case { entries, files: &["a.jpg"], ..case(photos) };
+        let originals = Some(OriginalsChoice::Replace);
+        let renamed = Case { entries, files: &["a.jpg"], originals, ..case(photos) };
         assert_eq!(renamed.run(), lines(&["a.png > a.jpg", "c.png > c.jpg"], 0));
     }
 

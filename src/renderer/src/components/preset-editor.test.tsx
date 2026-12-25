@@ -7,7 +7,7 @@ import { PresetEditor } from './preset-editor'
 
 afterEach(cleanup)
 
-const show = (): (() => void) => {
+const show = (onUnsavedChange: (unsaved: boolean) => void = () => {}): (() => void) => {
   const onClose = vi.fn()
   render(
     <PresetEditor
@@ -16,6 +16,7 @@ const show = (): (() => void) => {
       initialPhoto={null}
       onSaved={() => {}}
       onDeleted={() => {}}
+      onUnsavedChange={onUnsavedChange}
       onClose={onClose}
     />
   )
@@ -47,6 +48,18 @@ describe('leaving the editor', () => {
     await user.click(back())
     await user.click(screen.getByRole('button', { name: 'Descartar' }))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('tells the app while there are changes to lose', () => {
+    const onUnsavedChange = vi.fn()
+    show(onUnsavedChange)
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(false)
+    fireEvent.change(screen.getByRole('slider', { name: 'Contraste' }), {
+      target: { value: '0.3' }
+    })
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(true)
+    cleanup()
+    expect(onUnsavedChange).toHaveBeenLastCalledWith(false)
   })
 
   it('counts the name, and not a change that was undone', async () => {

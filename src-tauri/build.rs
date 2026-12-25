@@ -17,6 +17,8 @@ const COMMANDS: &[&str] = &[
     "folder_reveal",
     "folder_launch",
     "folder_close",
+    "previews_usage",
+    "previews_clear",
     "job_start",
     "job_cancel",
 ];

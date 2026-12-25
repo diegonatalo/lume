@@ -43,6 +43,62 @@ export const PresetChangedDialog = ({
   )
 }
 
+type OriginalsChangedProps = {
+  /** Files of the output folder that the run would write over. */
+  outputs: string[]
+  onReplace: () => void
+  onKeep: () => void
+  onClose: () => void
+}
+
+export const OriginalsChangedDialog = ({
+  outputs,
+  onReplace,
+  onKeep,
+  onClose
+}: OriginalsChangedProps): React.JSX.Element => {
+  const first = useRef<HTMLButtonElement>(null)
+  const one = outputs.length === 1
+  return (
+    <Modal
+      title={one ? 'Substituir a edição antiga?' : 'Substituir as edições antigas?'}
+      onClose={onClose}
+      initialFocus={first}
+    >
+      <p className="text-ink-300">
+        {one
+          ? 'A original desta foto mudou desde a última edição: foi corrigida ou é outra foto com o mesmo nome.'
+          : `As originais destas ${outputs.length} fotos mudaram desde a última edição: foram corrigidas ou são outras fotos com os mesmos nomes.`}{' '}
+        Nada será substituído sem a sua escolha.
+      </p>
+      <ul
+        aria-label={one ? 'Edição antiga' : 'Edições antigas'}
+        tabIndex={0}
+        className="mt-3 max-h-40 list-disc overflow-y-auto pl-5 text-sm"
+      >
+        {outputs.map((name) => (
+          <li key={name} className="break-words">
+            {name}
+          </li>
+        ))}
+      </ul>
+      <div className="mt-5 flex flex-col gap-2">
+        <Button ref={first} variant="primary" onClick={onKeep}>
+          {one
+            ? 'Manter a antiga e gravar a nova com outro nome'
+            : 'Manter as antigas e gravar as novas com outro nome'}
+        </Button>
+        <Button onClick={onReplace}>
+          {one ? 'Substituir pela nova' : 'Substituir pelas novas'}
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancelar
+        </Button>
+      </div>
+    </Modal>
+  )
+}
+
 type OutputTakenProps = {
   outputName: string
   onSubmit: (name: string) => void

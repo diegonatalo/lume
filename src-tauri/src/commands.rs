@@ -165,6 +165,18 @@ pub fn folder_close(app: App) {
     app.close();
 }
 
+/// Bytes the previews take on disk.
+#[tauri::command]
+pub async fn previews_usage(app: App<'_>) -> AppResult<u64> {
+    blocking(app, |app| app.previews_usage()).await
+}
+
+/// Removes the previews. Gives the bytes left.
+#[tauri::command]
+pub async fn previews_clear(app: App<'_>) -> AppResult<u64> {
+    blocking(app, |app| app.clear_previews()).await
+}
+
 #[tauri::command]
 pub async fn job_start(app: App<'_>, input: JobRequest) -> AppResult<JobStart> {
     blocking(app, move |app| app.start_job(&input)).await

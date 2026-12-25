@@ -76,7 +76,7 @@
     },
     {
       "title": "Galeria",
-      "desc": "Virtualizada, com miniaturas em cache pelo hash do conteúdo e antes e depois lado a lado, para pastas com centenas de fotos."
+      "desc": "Virtualizada, para centenas de fotos, com antes e depois. As prévias ficam em cache até 500 MB e podem ser limpas na tela inicial."
     },
     {
       "title": "Duplicatas e parecidas",
@@ -96,11 +96,11 @@
     },
     {
       "title": "Originais intocadas",
-      "desc": "A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume."
+      "desc": "A saída vai para <pasta>/<preset>/ em JPEG 97 com croma 4:4:4, sem data, câmera, localização nem autoria, só com a marca do Lume."
     },
     {
       "title": "Sem sobrescrever em silêncio",
-      "desc": "Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; fotos já editadas pelo Lume ficam de fora."
+      "desc": "Se o preset ou a original mudou, o app pergunta antes de trocar a edição ou grava à parte; fotos já editadas pelo Lume ficam de fora."
     },
     {
       "title": "Gravação atômica",

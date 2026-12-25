@@ -42,6 +42,8 @@ App desktop para Windows (Tauri 2) que aplica presets de foto a uma pasta inteir
 - Saída sempre JPEG qualidade 97, croma 4:4:4, orientação EXIF aplicada, convertida para sRGB, sem metadados exceto a marca do Lume (`lume:<preset>@v<versão>`).
 - Gravação atômica: cada arquivo vai para `.tmp` e é renomeado no fim; o manifesto `.lume.json` também.
 - Nunca grave fora da pasta de saída nem sobrescreva um arquivo que o Lume não criou.
+- Edição feita de outra original (mesmo nome, hash diferente) só é substituída com a escolha da pessoa (`originals`); a outra opção grava `<nome>-2.jpg`.
+- As prévias em `<dados>/cache` têm limite de tamanho (`previews.rs`); a limpeza só apaga arquivos com o nome delas.
 
 ## Código
 

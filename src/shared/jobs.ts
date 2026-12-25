@@ -2,6 +2,12 @@
 
 export type JobChoice = 'redo-all' | 'new-folder'
 
+/**
+ * What to do with an edit whose original now is another file with the same name:
+ * write over it, or leave it alone and write the new one as `<name>-2.jpg`.
+ */
+export type OriginalsChoice = 'replace' | 'keep'
+
 export type JobRequest = {
   folder: string
   presetId: string
@@ -9,6 +15,8 @@ export type JobRequest = {
   include: string[]
   /** Answer to a previous `preset-changed`. */
   choice?: JobChoice
+  /** Answer to a previous `originals-changed`. */
+  originals?: OriginalsChoice
   /** Output folder name the user typed after `output-taken`. */
   outputName?: string
 }
@@ -17,6 +25,8 @@ export type JobStartResult =
   | { kind: 'started'; jobId: string; outputName: string; total: number; skipped: number }
   /** The output folder holds results of another version of the preset. */
   | { kind: 'preset-changed'; previousVersions: number[]; newFolderName: string }
+  /** These edits were made from other originals than the ones now under the same names. */
+  | { kind: 'originals-changed'; outputs: string[] }
   /** A folder with that name exists and was not made by Lume (or belongs to another preset). */
   | { kind: 'output-taken'; outputName: string }
 

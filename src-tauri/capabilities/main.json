@@ -18,6 +18,8 @@
     "allow-folder-reveal",
     "allow-folder-launch",
     "allow-folder-close",
+    "allow-previews-usage",
+    "allow-previews-clear",
     "allow-job-start",
     "allow-job-cancel"
   ]

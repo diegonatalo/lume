@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import type { FolderView, PresetInfo } from '../../../shared/ipc'
-import type { JobChoice, JobStartResult, JobSummary } from '../../../shared/jobs'
+import type { JobRequest, JobStartResult, JobSummary } from '../../../shared/jobs'
 import { call, messageOf } from '../lib/api'
 import { on } from '../lib/events'
 import { toFolderView } from '../lib/folders'
@@ -17,7 +17,7 @@ import { countLabel, summaryText, unreadableText } from '../lib/summary'
 import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
-import { OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
+import { OriginalsChangedDialog, OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
 import { PresetEditor } from './preset-editor'
 
 type Props = {
@@ -27,8 +27,13 @@ type Props = {
   finishedJobs: React.RefObject<Map<string, JobSummary>>
   /** Reloads the preset list after a change (import, save, delete). */
   onPresetsChanged: () => Promise<PresetInfo[]>
+  /** The preset editor has, or no longer has, changes that closing it would throw away. */
+  onUnsavedChange: (unsaved: boolean) => void
   onClose: () => void
 }
+
+/** What the person already answered about a run. */
+type Answers = Pick<JobRequest, 'choice' | 'originals' | 'outputName'>
 
 type Dialog =
   | { kind: 'compare'; photo: GalleryPhoto }
@@ -38,6 +43,7 @@ type Dialog =
       /** The folder the person named, if any: redoing everything goes there again. */
       outputName?: string
     }
+  | { kind: 'originals-changed'; outputs: string[]; answers: Answers }
   | { kind: 'output-taken'; outputName: string }
 
 export const FolderScreen = ({
@@ -45,6 +51,7 @@ export const FolderScreen = ({
   presets,
   finishedJobs,
   onPresetsChanged,
+  onUnsavedChange,
   onClose
 }: Props): React.JSX.Element => {
   // The folder is watched: the list follows photos added or removed on disk.
@@ -120,7 +127,7 @@ export const FolderScreen = ({
     }
   }, [finish, finishedJobs])
 
-  const start = async (extra: { choice?: JobChoice; outputName?: string } = {}): Promise<void> => {
+  const start = async (answers: Answers = {}): Promise<void> => {
     if (busy) return
     setDialog(null)
     setError('')
@@ -138,7 +145,7 @@ export const FolderScreen = ({
         folder: folder.path,
         presetId: preset.id,
         include,
-        ...extra
+        ...answers
       })
       if (result.kind === 'started') {
         jobId.current = result.jobId
@@ -153,11 +160,11 @@ export const FolderScreen = ({
         if (done) finish(done)
       } else {
         setStatus('')
-        setDialog(
-          result.kind === 'preset-changed'
-            ? { kind: 'preset-changed', result, outputName: extra.outputName }
-            : { kind: 'output-taken', outputName: result.outputName }
-        )
+        if (result.kind === 'preset-changed')
+          setDialog({ kind: 'preset-changed', result, outputName: answers.outputName })
+        else if (result.kind === 'originals-changed')
+          setDialog({ kind: 'originals-changed', outputs: result.outputs, answers })
+        else setDialog({ kind: 'output-taken', outputName: result.outputName })
       }
     } catch (e) {
       setStatus('')
@@ -221,6 +228,7 @@ export const FolderScreen = ({
         preset={preset}
         photos={photos}
         initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
+        onUnsavedChange={onUnsavedChange}
         onClose={() => closeEditor()}
         onSaved={async (saved) => {
           await onPresetsChanged()
@@ -304,6 +312,9 @@ export const FolderScreen = ({
           )}
         </div>
         {preset && <p className="text-ink-300 text-sm">{preset.description}</p>}
+        <p className="text-ink-300 text-sm">
+          As cópias editadas saem sem data, câmera, localização e autoria. As originais mantêm tudo.
+        </p>
 
         {job && job.total > 0 && (
           <div className="flex items-center gap-3">
@@ -385,6 +396,14 @@ export const FolderScreen = ({
           newFolderName={dialog.result.newFolderName}
           onRedoAll={() => start({ choice: 'redo-all', outputName: dialog.outputName })}
           onNewFolder={() => start({ choice: 'new-folder' })}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'originals-changed' && (
+        <OriginalsChangedDialog
+          outputs={dialog.outputs}
+          onReplace={() => start({ ...dialog.answers, originals: 'replace' })}
+          onKeep={() => start({ ...dialog.answers, originals: 'keep' })}
           onClose={() => setDialog(null)}
         />
       )}

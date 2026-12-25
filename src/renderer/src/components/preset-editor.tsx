@@ -15,6 +15,7 @@ import { useLivePreview } from '../hooks/use-live-preview'
 import { call, messageOf } from '../lib/api'
 import { beforeUrl } from '../lib/images'
 import { Button } from './button'
+import { DiscardDialog } from './discard-dialog'
 import { Modal } from './modal'
 
 type Props = {
@@ -23,6 +24,8 @@ type Props = {
   initialPhoto: string | null
   onSaved: (saved: PresetInfo) => void
   onDeleted: () => void
+  /** Whether closing the editor now would throw changes away. False when it closes. */
+  onUnsavedChange: (unsaved: boolean) => void
   onClose: () => void
 }
 
@@ -79,6 +82,7 @@ export const PresetEditor = ({
   initialPhoto,
   onSaved,
   onDeleted,
+  onUnsavedChange,
   onClose
 }: Props): React.JSX.Element => {
   const initial = useMemo(() => toAdjustments(preset), [preset])
@@ -96,7 +100,6 @@ export const PresetEditor = ({
   const [nameError, setNameError] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
-  const keepEditing = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     heading.current?.focus()
@@ -118,6 +121,10 @@ export const PresetEditor = ({
     [adjustments, cube]
   )
   const changed = name !== initialName || SLIDERS.some((s) => adjustments[s.key] !== start[s.key])
+  useEffect(() => {
+    onUnsavedChange(changed)
+    return () => onUnsavedChange(false)
+  }, [changed, onUnsavedChange])
   const waitingCube = preset.cube !== undefined && cube === null
 
   const save = async (asNew: boolean): Promise<void> => {
@@ -297,21 +304,7 @@ export const PresetEditor = ({
       </div>
 
       {confirmDiscard && (
-        <Modal
-          title="Descartar as mudanças?"
-          onClose={() => setConfirmDiscard(false)}
-          initialFocus={keepEditing}
-        >
-          <p className="text-ink-300">As mudanças neste preset ainda não foram salvas.</p>
-          <div className="mt-5 flex justify-end gap-2">
-            <Button ref={keepEditing} variant="ghost" onClick={() => setConfirmDiscard(false)}>
-              Continuar editando
-            </Button>
-            <Button variant="primary" onClick={onClose}>
-              Descartar
-            </Button>
-          </div>
-        </Modal>
+        <DiscardDialog onDiscard={onClose} onKeep={() => setConfirmDiscard(false)} />
       )}
 
       {confirmDelete && (

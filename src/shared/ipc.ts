@@ -52,6 +52,10 @@ export type LumeCommands = {
   folder_launch: Command<undefined, ScannedFolder | null>
   /** Stops watching the open folder (the screen went back to the start). */
   folder_close: Command<undefined, void>
+  /** Bytes the thumbnails and previews take on disk. */
+  previews_usage: Command<undefined, number>
+  /** Removes them; they are made again when needed. Gives the bytes left. */
+  previews_clear: Command<undefined, number>
   job_start: Command<JobRequest, JobStartResult>
   job_cancel: Command<{ jobId: string }, boolean>
 }
@@ -62,6 +66,6 @@ export type LumeEvents = {
   'job:done': JobSummary
   /** The open folder changed on disk: photos added, removed or replaced. */
   'folder:changed': ScannedFolder
-  /** Another launch asked for a folder: call folder_launch to open it. */
-  'folder:launch-requested': undefined
+  /** Another launch asked for a folder (null: not a folder): call folder_launch to open it. */
+  'folder:launch-requested': { folder: string | null }
 }

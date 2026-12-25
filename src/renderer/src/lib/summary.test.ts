@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobSummary } from '../../../shared/jobs'
-import { countLabel, joinList, summaryText } from './summary'
+import { countLabel, joinList, sizeText, summaryText } from './summary'
 
 const base: JobSummary = {
   jobId: 'x',
@@ -13,6 +13,16 @@ const base: JobSummary = {
   canceled: false,
   remaining: 0
 }
+
+describe('sizeText', () => {
+  it('rounds to what fits a glance', () => {
+    expect([400_000, 1_240_000, 340_400_000].map(sizeText)).toEqual([
+      'menos de 1 MB',
+      '1,2 MB',
+      '340 MB'
+    ])
+  })
+})
 
 describe('summaryText', () => {
   it('lists edited, copied and skipped photos', () => {
