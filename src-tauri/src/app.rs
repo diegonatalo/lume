@@ -19,6 +19,7 @@ use crate::preset_store::PresetStore;
 use crate::previews::{ImageRequest, Previews};
 use crate::scan::{Scan, ScannedPhoto, Scanner, worker_count};
 use crate::settings::SettingsStore;
+use crate::vips::free_memory;
 use crate::watcher::FolderWatcher;
 
 /// How long the folder must be quiet before it is read again.
@@ -198,6 +199,7 @@ impl Lume {
             compiled: self.presets.compile(&preset)?,
             edit: Arc::new(edit_to),
             threads: worker_count(),
+            memory: free_memory(),
         };
         let app = self.clone();
         self.jobs.start(

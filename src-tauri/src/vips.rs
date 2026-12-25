@@ -155,6 +155,31 @@ fn failed() -> ImageError {
     }
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct MemoryStatus {
+    length: u32,
+    load: u32,
+    total: u64,
+    free: u64,
+    /// Page file, address space and what is left of each.
+    others: [u64; 5],
+}
+
+#[link(name = "kernel32.dll", kind = "raw-dylib", modifiers = "+verbatim")]
+unsafe extern "system" {
+    fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> c_int;
+}
+
+/// Physical memory nobody is using, in bytes: the decoded photos have to fit in it. No limit if
+/// Windows does not say.
+pub fn free_memory() -> u64 {
+    let mut status =
+        MemoryStatus { length: size_of::<MemoryStatus>() as u32, ..MemoryStatus::default() };
+    // SAFETY: the structure has the layout Windows documents, and its length is filled in.
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 { u64::MAX } else { status.free }
+}
+
 /// Memory allocated by libvips.
 pub struct Bytes {
     data: NonNull<u8>,
@@ -335,6 +360,12 @@ impl Photo {
         };
         let header = load(&path, Tolerance::Errors, Scale::None)?;
         Ok(Self { path, loader, header })
+    }
+
+    /// How many pixels it has, from the header.
+    pub fn pixels(&self) -> u64 {
+        u64::from(self.header.width().unsigned_abs())
+            * u64::from(self.header.height().unsigned_abs())
     }
 
     /// The raw EXIF block.
@@ -594,6 +625,13 @@ fn save(image: &Image, options: &Jpeg, keep_exif: bool) -> Result<Bytes> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_free_memory_of_the_computer() {
+        assert_eq!(size_of::<MemoryStatus>(), 64);
+        let free = free_memory();
+        assert!(free > 0 && free < 1 << 50, "{free}");
+    }
 
     #[test]
     fn only_a_path_too_long_for_windows_changes() {

@@ -34,6 +34,9 @@ pub struct ScannedPhoto {
     /// The Lume mark in the metadata, if the app made this file.
     pub lume_mark: Option<String>,
     pub dhash: Option<String>,
+    /// Width times height; 0 if the image could not be read.
+    #[serde(skip)]
+    pub pixels: u64,
 }
 
 /// What a folder holds.
@@ -112,8 +115,8 @@ impl Scanner {
                 known
             }
         };
-        let Known { hash, facts: Facts { lume_mark, dhash }, .. } = known;
-        Ok(ScannedPhoto { name: name.to_owned(), size, hash, lume_mark, dhash })
+        let Known { hash, facts: Facts { lume_mark, dhash, pixels }, .. } = known;
+        Ok(ScannedPhoto { name: name.to_owned(), size, hash, lume_mark, dhash, pixels })
     }
 }
 

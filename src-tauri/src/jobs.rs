@@ -235,6 +235,26 @@ pub struct Setup<'a> {
     pub compiled: Arc<Compiled>,
     pub edit: Arc<Edit>,
     pub threads: usize,
+    /// Free memory of the computer, in bytes.
+    pub memory: u64,
+}
+
+/// How many photos to edit at a time: up to `threads`, as long as the largest ones fit together
+/// in the memory. `pixels` has the size of each photo.
+fn threads_that_fit(mut pixels: Vec<u64>, threads: usize, memory: u64) -> usize {
+    /// The peak of an edit, measured with 50-megapixel JPEG and PNG photos. WebP takes a fifth
+    /// more, which the margin below covers.
+    const BYTES_PER_PIXEL: u64 = 16;
+    // The rest is for the interface and the other programs.
+    let mut left = memory / 4 * 3;
+    pixels.sort_unstable();
+    let fits = pixels.iter().rev().take_while(|pixels| {
+        let rest = left.checked_sub(pixels.saturating_mul(BYTES_PER_PIXEL));
+        left = rest.unwrap_or(0);
+        rest.is_some()
+    });
+    // One at a time always goes.
+    fits.take(threads).count().max(1)
 }
 
 /// Frees the folder when the run ends or fails to start.
@@ -367,12 +387,14 @@ impl Jobs {
             version: preset.version,
             params_hash: preset.params_hash(),
         };
+        let folder_names: Vec<_> =
+            photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
         let planned = plan(&PlanInput {
             photos: &included,
             manifest: manifest.as_ref(),
             preset: &preset_ref,
             output_files: &files,
-            folder_names: &photos.into_iter().map(|p| p.name).chain(unreadable).collect::<Vec<_>>(),
+            folder_names: &folder_names,
             redo_all: request.choice == Some(JobChoice::RedoAll),
         });
         let (tasks, skipped) = match planned {
@@ -416,7 +438,9 @@ impl Jobs {
             }),
             listener: Box::new(listener),
         };
-        let threads = setup.threads;
+        let edits = tasks.iter().filter(|t| t.copy_from.is_none());
+        let pixels = edits.map(|t| by_name[t.source.as_str()].pixels).collect();
+        let threads = threads_that_fit(pixels, setup.threads, setup.memory);
         let started =
             JobStart::Started { job_id, output_name: output_name.clone(), total, skipped };
         thread::spawn(move || {
@@ -704,6 +728,7 @@ mod tests {
                 compiled: Arc::new(Compiled::new(&self.preset, None)),
                 edit: self.edit.clone(),
                 threads: self.threads,
+                memory: u64::MAX,
             };
             let folder = self.dir.path();
             let scan = || Scanner::default().scan(folder);
@@ -762,6 +787,25 @@ mod tests {
         // The originals are untouched.
         let original = fs::read(env.dir.path().join("scene.jpg")).unwrap();
         assert_eq!(original, fs::read(source("scene.jpg")).unwrap());
+    }
+
+    #[test]
+    fn edits_as_many_photos_at_a_time_as_fit_in_the_memory() {
+        const GB: u64 = 1 << 30;
+        const MP: u64 = 1_000_000;
+        let fit = |pixels: &[u64], memory| threads_that_fit(pixels.to_vec(), 15, memory);
+        // With memory to spare, only the cores count.
+        assert_eq!(fit(&[24 * MP; 50], 16 * GB), 15);
+        assert_eq!(fit(&[24 * MP; 50], 4 * GB), 8);
+        assert_eq!(fit(&[50 * MP; 50], 4 * GB), 4);
+        // One panorama does not slow down a whole folder of small photos.
+        let mut mixed = vec![2 * MP; 50];
+        mixed[20] = 150 * MP;
+        assert_eq!(fit(&mixed, 4 * GB), 15);
+        // Always at least one.
+        assert_eq!(fit(&[200 * MP; 3], GB), 1);
+        assert_eq!(fit(&[], GB), 1);
+        assert_eq!(fit(&[u64::MAX; 2], u64::MAX), 1);
     }
 
     #[test]
