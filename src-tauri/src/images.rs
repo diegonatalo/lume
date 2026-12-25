@@ -61,19 +61,25 @@ pub fn thumbnail(path: &Path) -> Result<Bytes> {
     })
 }
 
-/// What a scan reads from a photo. Both are empty for a file that cannot be
+/// What a scan reads from a photo. All empty for a file that cannot be
 /// read: it shows in the gallery and fails, with a message, if applied.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
     pub lume_mark: Option<String>,
     pub dhash: Option<String>,
+    pub pixels: u64,
+}
+
+/// The Lume mark in the metadata of a file, if it has one.
+pub fn lume_mark(path: &Path) -> Option<String> {
+    session(|| Photo::open(path).ok()?.exif().and_then(find_lume_mark))
 }
 
 pub fn facts(path: &Path) -> Facts {
     session(|| {
         let Ok(photo) = Photo::open(path) else { return Facts::default() };
         let lume_mark = photo.exif().and_then(find_lume_mark);
-        Facts { lume_mark, dhash: dhash(&photo).ok() }
+        Facts { lume_mark, dhash: dhash(&photo).ok(), pixels: photo.pixels() }
     })
 }
 
@@ -172,7 +178,8 @@ mod tests {
         let (_, width, height) = pixels(&path);
         assert_eq!((width, height), (300, 200));
         assert_eq!(facts(&path).lume_mark.as_deref(), Some("lume:dark-aesthetic@v1"));
-        assert_eq!(facts(&source("scene.jpg")).lume_mark, None);
+        let original = facts(&source("scene.jpg"));
+        assert_eq!((original.lume_mark, original.pixels), (None, 300 * 200));
     }
 
     #[test]

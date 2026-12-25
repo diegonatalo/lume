@@ -22,6 +22,14 @@ pub struct ManifestEntry {
     pub created_at: String,
 }
 
+/// A file a run is about to write. If the app is killed after writing it and before saving its
+/// entry, this is what tells the next run that the file is its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pending {
+    pub source: String,
+    pub output: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
@@ -29,11 +37,20 @@ pub struct Manifest {
     format: u32,
     pub preset_id: String,
     pub entries: Vec<ManifestEntry>,
+    /// Empty except during a run, or after one that was interrupted. Earlier versions ignore it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<Pending>,
 }
 
 impl Manifest {
     pub fn empty(preset_id: &str) -> Self {
-        Self { app: "lume".into(), format: 1, preset_id: preset_id.into(), entries: vec![] }
+        Self {
+            app: "lume".into(),
+            format: 1,
+            preset_id: preset_id.into(),
+            entries: vec![],
+            pending: vec![],
+        }
     }
 
     /// None if the text is not a valid Lume manifest.
@@ -50,7 +67,11 @@ impl Manifest {
         let ok = manifest.app == "lume"
             && manifest.format == 1
             && !manifest.preset_id.is_empty()
-            && manifest.entries.iter().all(valid);
+            && manifest.entries.iter().all(valid)
+            && manifest
+                .pending
+                .iter()
+                .all(|p| is_plain_file_name(&p.source) && is_plain_file_name(&p.output));
         ok.then_some(manifest)
     }
 
@@ -60,6 +81,7 @@ impl Manifest {
 
     /// Adds or replaces the entry for the same source name.
     pub fn upsert(&mut self, entry: ManifestEntry) {
+        self.pending.retain(|p| p.source != entry.source);
         self.entries.retain(|e| e.source != entry.source);
         self.entries.push(entry);
     }
@@ -107,6 +129,8 @@ mod tests {
             with("output", json!("C:evil.jpg")),
             with("source", json!("..")),
             with("presetVersion", json!(0)),
+            json!({ "app": "lume", "format": 1, "presetId": "x", "entries": [],
+                "pending": [{ "source": "a.png", "output": "../a.jpg" }] }),
         ] {
             assert_eq!(Manifest::parse(&bad.to_string()), None, "{bad}");
         }
@@ -117,8 +141,10 @@ mod tests {
         let mut manifest = Manifest::empty("dark-aesthetic");
         let first: ManifestEntry = serde_json::from_value(entry()).unwrap();
         let second = ManifestEntry { source_hash: "c".repeat(64), ..first.clone() };
+        manifest.pending = vec![Pending { source: "a.png".into(), output: "a.jpg".into() }];
         manifest.upsert(first);
         manifest.upsert(second.clone());
         assert_eq!(manifest.entries, [second]);
+        assert_eq!(manifest.pending, []);
     }
 }

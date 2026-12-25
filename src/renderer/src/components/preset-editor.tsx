@@ -82,17 +82,21 @@ export const PresetEditor = ({
   onClose
 }: Props): React.JSX.Element => {
   const initial = useMemo(() => toAdjustments(preset), [preset])
-  const [adjustments, setAdjustments] = useState<Adjustments>(initial ?? NEUTRAL)
-  const [name, setName] = useState(preset.builtIn ? `${preset.name} (meu)` : preset.name)
+  const start = initial ?? NEUTRAL
+  const [adjustments, setAdjustments] = useState<Adjustments>(start)
+  const initialName = preset.builtIn ? `${preset.name} (meu)` : preset.name
+  const [name, setName] = useState(initialName)
   const [photo, setPhoto] = useState(initialPhoto ?? photos[0]?.hash ?? null)
   const [cube, setCube] = useState<CubeLut | null>(null)
   const [showOriginal, setShowOriginal] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [nameError, setNameError] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const nameInput = useRef<HTMLInputElement>(null)
+  const keepEditing = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     heading.current?.focus()
@@ -113,6 +117,7 @@ export const PresetEditor = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [adjustments, cube]
   )
+  const changed = name !== initialName || SLIDERS.some((s) => adjustments[s.key] !== start[s.key])
   const waitingCube = preset.cube !== undefined && cube === null
 
   const save = async (asNew: boolean): Promise<void> => {
@@ -155,9 +160,10 @@ export const PresetEditor = ({
   }
 
   return (
-    <div className="flex h-screen flex-col">
+    // On a narrow window the page scrolls under the preview; on a wide one, only the adjustments.
+    <div className="flex min-h-screen flex-col md:h-screen">
       <header className="border-ink-700 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-6 py-3">
-        <Button variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={() => (changed ? setConfirmDiscard(true) : onClose())}>
           ← Voltar
         </Button>
         <h1 ref={heading} tabIndex={-1} className="min-w-0 flex-1 truncate text-xl font-semibold">
@@ -185,7 +191,10 @@ export const PresetEditor = ({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:flex-row">
-        <section aria-label="Prévia" className="flex min-h-64 min-w-0 flex-1 flex-col">
+        <section
+          aria-label="Prévia"
+          className="bg-ink-950 flex min-w-0 flex-col max-md:sticky max-md:top-0 max-md:z-10 max-md:h-[45vh] max-md:py-2 md:flex-1"
+        >
           {photo && !waitingCube ? (
             <Preview key={photo} hash={photo} showOriginal={showOriginal} compiled={compiled} />
           ) : (
@@ -197,7 +206,8 @@ export const PresetEditor = ({
 
         <section
           aria-label="Ajustes"
-          className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto md:w-80"
+          // The focus never lands behind the preview.
+          className="flex w-full shrink-0 flex-col gap-4 max-md:**:scroll-mt-[50vh] md:w-80 md:overflow-y-auto"
         >
           {initial === null && (
             <p className="text-sm text-amber-200">
@@ -241,7 +251,7 @@ export const PresetEditor = ({
             </fieldset>
           ))}
 
-          <Button onClick={() => setAdjustments(initial ?? NEUTRAL)}>Desfazer mudanças</Button>
+          <Button onClick={() => setAdjustments(start)}>Desfazer mudanças</Button>
 
           <div className="border-ink-700 flex flex-col gap-2 rounded-lg border p-3">
             <label htmlFor="preset-name" className="text-sm font-medium">
@@ -285,6 +295,24 @@ export const PresetEditor = ({
           </p>
         </section>
       </div>
+
+      {confirmDiscard && (
+        <Modal
+          title="Descartar as mudanças?"
+          onClose={() => setConfirmDiscard(false)}
+          initialFocus={keepEditing}
+        >
+          <p className="text-ink-300">As mudanças neste preset ainda não foram salvas.</p>
+          <div className="mt-5 flex justify-end gap-2">
+            <Button ref={keepEditing} variant="ghost" onClick={() => setConfirmDiscard(false)}>
+              Continuar editando
+            </Button>
+            <Button variant="primary" onClick={onClose}>
+              Descartar
+            </Button>
+          </div>
+        </Modal>
+      )}
 
       {confirmDelete && (
         <Modal title="Excluir preset?" onClose={() => setConfirmDelete(false)}>

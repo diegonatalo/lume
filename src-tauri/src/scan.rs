@@ -34,6 +34,18 @@ pub struct ScannedPhoto {
     /// The Lume mark in the metadata, if the app made this file.
     pub lume_mark: Option<String>,
     pub dhash: Option<String>,
+    /// Width times height; 0 if the image could not be read.
+    #[serde(skip)]
+    pub pixels: u64,
+}
+
+/// What a folder holds.
+#[derive(Debug)]
+pub struct Scan {
+    /// Sorted by name, byte by byte: the natural order is up to the page.
+    pub photos: Vec<ScannedPhoto>,
+    /// Photos that are there but could not be opened: locked by another program or forbidden.
+    pub unreadable: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -51,8 +63,7 @@ pub struct Scanner {
 }
 
 impl Scanner {
-    /// Sorted by name, byte by byte: the natural order is up to the page.
-    pub fn scan(&self, folder: &Path) -> io::Result<Vec<ScannedPhoto>> {
+    pub fn scan(&self, folder: &Path) -> io::Result<Scan> {
         let mut names: Vec<String> = std::fs::read_dir(folder)?
             .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
@@ -65,20 +76,30 @@ impl Scanner {
         let read = || {
             let mut photos = vec![];
             while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
-                // Removed or locked while scanning: it stays out of this listing.
-                if let Ok(photo) = self.read(folder, name) {
-                    photos.push(photo);
+                match self.read(folder, name) {
+                    Ok(photo) => photos.push(Ok(photo)),
+                    // Removed while scanning.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => photos.push(Err(name.clone())),
                 }
             }
             photos
         };
         let threads = worker_count().min(MAX_THREADS).min(names.len());
-        let mut photos: Vec<ScannedPhoto> = thread::scope(|scope| {
+        let (mut photos, mut unreadable) = (vec![], vec![]);
+        thread::scope(|scope| {
             let running: Vec<_> = (0..threads).map(|_| scope.spawn(read)).collect();
-            running.into_iter().flat_map(|t| t.join().expect("the scan does not panic")).collect()
+            for read in running.into_iter().flat_map(|t| t.join().expect("the scan does not panic"))
+            {
+                match read {
+                    Ok(photo) => photos.push(photo),
+                    Err(name) => unreadable.push(name),
+                }
+            }
         });
-        photos.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(photos)
+        photos.sort_by(|a: &ScannedPhoto, b| a.name.cmp(&b.name));
+        unreadable.sort();
+        Ok(Scan { photos, unreadable })
     }
 
     fn read(&self, folder: &Path, name: &str) -> io::Result<ScannedPhoto> {
@@ -94,8 +115,8 @@ impl Scanner {
                 known
             }
         };
-        let Known { hash, facts: Facts { lume_mark, dhash }, .. } = known;
-        Ok(ScannedPhoto { name: name.to_owned(), size, hash, lume_mark, dhash })
+        let Known { hash, facts: Facts { lume_mark, dhash, pixels }, .. } = known;
+        Ok(ScannedPhoto { name: name.to_owned(), size, hash, lume_mark, dhash, pixels })
     }
 }
 
@@ -105,7 +126,7 @@ mod tests {
 
     use super::*;
     use crate::color::Compiled;
-    use crate::files::test_support::source;
+    use crate::files::test_support::{lock, source};
     use crate::images::edit;
     use crate::presets::built_in;
 
@@ -124,7 +145,8 @@ mod tests {
         fs::create_dir(at("dark-aesthetic")).unwrap();
         fs::copy(source("scene.jpg"), at("dark-aesthetic").join("inside.jpg")).unwrap();
 
-        let photos = Scanner::default().scan(dir.path()).unwrap();
+        let Scan { photos, unreadable } = Scanner::default().scan(dir.path()).unwrap();
+        assert!(unreadable.is_empty());
         let names: Vec<_> = photos.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Praia.webp", "broken.jpg", "edited.jpg", "foto-10.png", "foto-2.png"]);
         let [praia, broken, edited, ten, two] = &photos[..] else { unreachable!() };
@@ -143,9 +165,23 @@ mod tests {
         let scanner = Scanner::default();
         let hash = |name: &str| {
             fs::copy(source(name), dir.path().join("a.png")).unwrap();
-            scanner.scan(dir.path()).unwrap().remove(0).hash
+            scanner.scan(dir.path()).unwrap().photos.remove(0).hash
         };
         assert_ne!(hash("gradient.png"), hash("noise.png"));
+    }
+
+    #[test]
+    fn names_the_photos_it_cannot_open() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.png", "b.png"] {
+            fs::copy(source("gradient.png"), dir.path().join(name)).unwrap();
+        }
+        let locked = lock(&dir.path().join("b.png"));
+        let scanner = Scanner::default();
+        let scan = scanner.scan(dir.path()).unwrap();
+        assert_eq!((scan.photos.len(), scan.unreadable), (1, vec!["b.png".to_owned()]));
+        drop(locked);
+        assert_eq!(scanner.scan(dir.path()).unwrap().photos.len(), 2);
     }
 
     #[test]

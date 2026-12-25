@@ -148,6 +148,17 @@ fn to_byte(v: f64) -> u8 {
     }
 }
 
+/// Size of the LUT for a cube of `size` nodes: the first multiple of its grid with at least the
+/// default resolution. Every node of the cube is a node of the LUT, so nothing is lost.
+fn lut_size(size: usize) -> usize {
+    (size - 1) * (DEFAULT_LUT_SIZE - 1).div_ceil(size - 1) + 1
+}
+
+/// Whether versions up to 0.2.0 used another size, which blurred the cube.
+pub fn lut_size_changed(size: usize) -> bool {
+    lut_size(size) != size.max(DEFAULT_LUT_SIZE)
+}
+
 /// Everything needed to edit a photo with a preset.
 #[derive(Debug)]
 pub struct Compiled {
@@ -158,14 +169,13 @@ pub struct Compiled {
 }
 
 impl Compiled {
-    /// The preset's color chain (imported cube, then operations) baked into one LUT. A cube
-    /// larger than the default keeps its own resolution.
+    /// The preset's color chain (imported cube, then operations) baked into one LUT.
     pub fn new(preset: &Preset, cube: Option<&Cube>) -> Self {
         let operations = |c: Rgb| preset.operations.iter().fold(c, apply_operation);
         let lut = match cube {
-            Some(cube) => Lut::compile(DEFAULT_LUT_SIZE.max(cube.lut.size), |c| {
-                operations(sample_cube(cube, c))
-            }),
+            Some(cube) => {
+                Lut::compile(lut_size(cube.lut.size), |c| operations(sample_cube(cube, c)))
+            }
             None => Lut::compile(DEFAULT_LUT_SIZE, operations),
         };
         Self { lut, vignette: preset.vignette.clone(), mark: preset.mark() }
@@ -310,5 +320,27 @@ mod tests {
         assert_eq!(lut.size, 65);
         let [r, g, b] = lut.sample([0.8, 0.2, 0.4]);
         assert!((r - g).abs() < 1e-5 && (g - b).abs() < 1e-5);
+    }
+
+    /// The same case as in `src/shared/compile.test.ts`.
+    #[test]
+    fn keeps_every_node_of_a_cube_of_any_size() {
+        let strong = |[r, g, b]: Rgb| [r.powf(0.3), g.powi(3), (b * 9.0).sin() / 2.0 + 0.5];
+        let plain = Preset { operations: vec![], vignette: None, ..built_in()[0].clone() };
+        for (size, expected) in [(2, 33), (17, 33), (25, 49), (32, 63), (33, 33), (64, 64)] {
+            let cube = Cube {
+                lut: Lut::compile(size, strong),
+                title: None,
+                domain_min: [0.0; 3],
+                domain_max: [1.0; 3],
+            };
+            let lut = Compiled::new(&plain, Some(&cube)).lut;
+            assert_eq!(lut.size, expected);
+            assert_eq!(lut_size_changed(size), [25, 32].contains(&size));
+            for i in 0..4000u32 {
+                let c = [i % 256, i * 97 % 256, i * i * 31 % 256].map(|v| f64::from(v) / 255.0);
+                close(lut.sample(c), sample_cube(&cube, c), 0.01 / 255.0);
+            }
+        }
     }
 }

@@ -7,9 +7,15 @@ import type { Preset, Vignette } from './presets/schema'
 export type CompiledPreset = { lut: Lut3d; vignette?: Vignette }
 
 /**
+ * Size of the LUT for a cube of `size` nodes: the first multiple of its grid with at least the
+ * default resolution. Every node of the cube is a node of the LUT, so nothing is lost.
+ */
+const lutSizeFor = (size: number): number =>
+  (size - 1) * Math.ceil((DEFAULT_LUT_SIZE - 1) / (size - 1)) + 1
+
+/**
  * The preset's color chain (imported cube, then operations) baked into one 3D
- * LUT, as `src-tauri/src/color.rs` does for the saved files. A cube larger
- * than the default keeps its own resolution.
+ * LUT, as `src-tauri/src/color.rs` does for the saved files.
  */
 export const compilePreset = (
   { operations, vignette }: Pick<Preset, 'operations' | 'vignette'>,
@@ -17,6 +23,6 @@ export const compilePreset = (
 ): CompiledPreset => {
   const chain = colorTransform(operations)
   const transform = cube ? (c: Rgb): Rgb => chain(sampleCube(cube, c)) : chain
-  const size = cube ? Math.max(DEFAULT_LUT_SIZE, cube.size) : DEFAULT_LUT_SIZE
+  const size = cube ? lutSizeFor(cube.size) : DEFAULT_LUT_SIZE
   return { lut: compileLut(transform, size), vignette }
 }

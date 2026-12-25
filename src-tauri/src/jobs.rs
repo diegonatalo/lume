@@ -19,11 +19,13 @@ use time::macros::format_description;
 use crate::color::Compiled;
 use crate::error::{AppError, AppResult};
 use crate::files::{tmp_path, write_atomic};
-use crate::manifest::{Manifest, ManifestEntry};
+use crate::folders::folder_key;
+use crate::images::lume_mark;
+use crate::manifest::{Manifest, ManifestEntry, Pending};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
 use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
 use crate::presets::Preset;
-use crate::scan::ScannedPhoto;
+use crate::scan::Scan;
 use crate::vips::ImageError;
 
 /// Attempts to save the manifest at the end of a run, when the last write failed.
@@ -107,6 +109,7 @@ pub struct JobSummary {
     pub copied: usize,
     /// Already done in an earlier run with the same original and preset version.
     pub skipped: usize,
+    /// With the photos that could not even be read. All the counts add up to what was asked for.
     pub failed: Vec<JobFailure>,
     pub canceled: bool,
     /// Left undone because of the cancel.
@@ -151,18 +154,52 @@ impl EditError {
         match self {
             Self::Image(ImageError::Unsupported) => "Formato não suportado ou arquivo corrompido.",
             Self::Image(ImageError::Failed(_)) => "Não foi possível editar esta foto.",
-            Self::Io(e) => match e.kind() {
-                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Sem espaço em disco.",
-                io::ErrorKind::PermissionDenied => USED,
-                // Windows: another program has the file open.
-                _ if matches!(e.raw_os_error(), Some(32 | 33)) => USED,
-                _ => "Não foi possível editar esta foto.",
-            },
+            Self::Image(ImageError::Io(e)) => describe_read(e),
+            Self::Io(e) => describe_write(e).unwrap_or("Não foi possível editar esta foto."),
         }
     }
 }
 
 const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
+const GONE: &str = "A foto não está mais na pasta.";
+const UNREADABLE: &str = "Sem permissão para ler esta foto ou ela está em uso por outro programa.";
+
+/// Windows: another program has the file open.
+fn is_locked(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Why a file could not be written, for the person. None if the system's reason says nothing.
+fn describe_write(error: &io::Error) -> Option<&'static str> {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Some("Sem espaço em disco."),
+        io::ErrorKind::ReadOnlyFilesystem => Some("O disco está protegido contra gravação."),
+        io::ErrorKind::PermissionDenied => Some(USED),
+        _ if is_locked(error) => Some(USED),
+        _ => None,
+    }
+}
+
+/// The output folder could not be made or prepared.
+fn output_failed(error: io::Error) -> AppError {
+    match describe_write(&error) {
+        Some(reason) => {
+            let message = format!("Não foi possível gravar na pasta de saída. {reason}");
+            AppError::new("output-failed", message)
+        }
+        None => error.into(),
+    }
+}
+
+/// Why a photo could not be opened, for the person.
+fn describe_read(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound => GONE,
+        io::ErrorKind::PermissionDenied => "Sem permissão para ler esta foto.",
+        _ if is_locked(error) => "A foto está em uso por outro programa.",
+        _ => "Não foi possível ler esta foto.",
+    }
+}
 
 /// Edits the first file with the preset and writes the second. The app gives `edit_to`.
 pub type Edit = dyn Fn(&Path, &Path, &Compiled) -> Result<(), EditError> + Send + Sync;
@@ -189,7 +226,8 @@ impl Job {
 /// One run per folder at a time.
 #[derive(Default)]
 pub struct Jobs {
-    running: Mutex<HashMap<PathBuf, Arc<Job>>>,
+    /// By `folder_key`.
+    running: Mutex<HashMap<String, Arc<Job>>>,
 }
 
 /// What a run needs, besides what the person asked for.
@@ -198,18 +236,38 @@ pub struct Setup<'a> {
     pub compiled: Arc<Compiled>,
     pub edit: Arc<Edit>,
     pub threads: usize,
+    /// Free memory of the computer, in bytes.
+    pub memory: u64,
+}
+
+/// How many photos to edit at a time: up to `threads`, as long as the largest ones fit together
+/// in the memory. `pixels` has the size of each photo.
+fn threads_that_fit(mut pixels: Vec<u64>, threads: usize, memory: u64) -> usize {
+    /// The peak of an edit, measured with 50-megapixel JPEG and PNG photos. WebP takes a fifth
+    /// more, which the margin below covers.
+    const BYTES_PER_PIXEL: u64 = 16;
+    // The rest is for the interface and the other programs.
+    let mut left = memory / 4 * 3;
+    pixels.sort_unstable();
+    let fits = pixels.iter().rev().take_while(|pixels| {
+        let rest = left.checked_sub(pixels.saturating_mul(BYTES_PER_PIXEL));
+        left = rest.unwrap_or(0);
+        rest.is_some()
+    });
+    // One at a time always goes.
+    fits.take(threads).count().max(1)
 }
 
 /// Frees the folder when the run ends or fails to start.
 struct Reservation {
     jobs: Arc<Jobs>,
-    folder: PathBuf,
+    key: String,
     job: Arc<Job>,
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.jobs.running.lock().unwrap().remove(&self.folder);
+        self.jobs.running.lock().unwrap().remove(&self.key);
     }
 }
 
@@ -220,7 +278,7 @@ enum Output {
     Taken,
 }
 
-fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
+fn inspect_output(dir: &Path, preset: &Preset) -> io::Result<Output> {
     match dir.metadata() {
         Ok(info) if !info.is_dir() => return Ok(Output::Taken),
         Ok(_) => {}
@@ -228,12 +286,16 @@ fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
         Err(e) => return Err(e),
     }
     let manifest = fs::read_to_string(dir.join(MANIFEST_NAME)).ok();
-    let Some(manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
+    let Some(mut manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
         return Ok(Output::Taken);
     };
-    if manifest.preset_id != preset_id {
+    if manifest.preset_id != preset.id {
         return Ok(Output::Taken);
     }
+    // What an interrupted run wrote and did not record. The rest was never written, or is a file
+    // someone else put there since.
+    let mark = Some(preset.mark());
+    manifest.pending.retain(|p| lume_mark(&dir.join(&p.output)) == mark);
     let mut files = file_names(dir)?;
     files.retain(|name| name != MANIFEST_NAME && !name.ends_with(TMP_SUFFIX));
     Ok(Output::Lume { manifest, files })
@@ -242,6 +304,14 @@ fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
 fn file_names(dir: &Path) -> io::Result<Vec<String>> {
     let files = fs::read_dir(dir)?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
     Ok(files.map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
+/// The files of a run that the manifest does not know yet.
+fn expected_outputs(manifest: &Manifest, tasks: &[Task]) -> Vec<Pending> {
+    let entries = manifest.entries.iter().map(|e| &e.source);
+    let known: HashSet<_> = entries.chain(manifest.pending.iter().map(|p| &p.source)).collect();
+    let new = tasks.iter().filter(|t| !known.contains(&t.source));
+    new.map(|t| Pending { source: t.source.clone(), output: t.output.clone() }).collect()
 }
 
 /// Removes `.tmp` leftovers of a run that was interrupted (app closed, crash).
@@ -260,8 +330,9 @@ fn now() -> String {
 
 impl Jobs {
     fn reserve(self: &Arc<Self>, folder: &Path) -> AppResult<Reservation> {
+        let key = folder_key(folder);
         let mut running = self.running.lock().unwrap();
-        if running.contains_key(folder) {
+        if running.contains_key(&key) {
             let message = "Já existe uma aplicação em andamento nesta pasta.";
             return Err(AppError::new("busy", message));
         }
@@ -271,8 +342,8 @@ impl Jobs {
             total: AtomicUsize::new(0),
             canceled: AtomicBool::new(false),
         });
-        running.insert(folder.to_owned(), job.clone());
-        Ok(Reservation { jobs: self.clone(), folder: folder.to_owned(), job })
+        running.insert(key.clone(), job.clone());
+        Ok(Reservation { jobs: self.clone(), key, job })
     }
 
     /// Plans the run and starts it on its own threads. `scan` lists the photos of `folder`,
@@ -282,7 +353,7 @@ impl Jobs {
         folder: &Path,
         request: &JobRequest,
         setup: Setup,
-        scan: impl FnOnce() -> io::Result<Vec<ScannedPhoto>>,
+        scan: impl FnOnce() -> io::Result<Scan>,
         listener: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> AppResult<JobStart> {
         let preset = setup.preset;
@@ -296,22 +367,30 @@ impl Jobs {
 
         // Before anything slow, so a double click cannot start two runs.
         let reservation = self.reserve(folder)?;
-        let photos = scan()?;
+        let Scan { photos, unreadable } = scan()?;
         let by_name: HashMap<_, _> = photos.iter().map(|p| (p.name.as_str(), p)).collect();
         let mut seen = HashSet::new();
-        let included: Vec<_> = request
-            .include
-            .iter()
-            .filter(|name| seen.insert(name.as_str()))
-            .filter_map(|name| by_name.get(name.as_str()))
-            .map(|p| PlanPhoto { name: p.name.clone(), hash: p.hash.clone() })
-            .collect();
+        let (mut included, mut failed) = (vec![], vec![]);
+        for name in request.include.iter().filter(|name| seen.insert(name.as_str())) {
+            if let Some(photo) = by_name.get(name.as_str()) {
+                included.push(PlanPhoto { name: photo.name.clone(), hash: photo.hash.clone() });
+            } else {
+                let message = if unreadable.contains(name) { UNREADABLE } else { GONE };
+                failed.push(JobFailure { name: name.clone(), message: message.into() });
+            }
+        }
         if included.is_empty() {
-            return Err(AppError::new("nothing-selected", "Nenhuma foto selecionada."));
+            return Err(if failed.is_empty() {
+                AppError::new("nothing-selected", "Nenhuma foto selecionada.")
+            } else {
+                let message = "Nenhuma das fotos selecionadas pôde ser lida. Veja se elas \
+                    continuam na pasta e se não estão em uso por outro programa.";
+                AppError::new("nothing-readable", message)
+            });
         }
 
         let output_dir = folder.join(&output_name);
-        let (manifest, files) = match inspect_output(&output_dir, &preset.id)? {
+        let (manifest, files) = match inspect_output(&output_dir, preset)? {
             Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
             Output::Lume { manifest, files } => (Some(manifest), files),
             Output::Free => (None, vec![]),
@@ -321,12 +400,14 @@ impl Jobs {
             version: preset.version,
             params_hash: preset.params_hash(),
         };
+        let folder_names: Vec<_> =
+            photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
         let planned = plan(&PlanInput {
             photos: &included,
             manifest: manifest.as_ref(),
             preset: &preset_ref,
             output_files: &files,
-            folder_names: &photos.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            folder_names: &folder_names,
             redo_all: request.choice == Some(JobChoice::RedoAll),
         });
         let (tasks, skipped) = match planned {
@@ -337,17 +418,24 @@ impl Jobs {
             }
         };
 
-        fs::create_dir_all(&output_dir)?;
-        remove_leftovers(&output_dir)?;
-        let manifest = match manifest {
-            Some(manifest) => manifest,
-            // Claims the folder for Lume even if the run is canceled before the first photo.
-            None => {
-                let manifest = Manifest::empty(&preset.id);
-                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes())?;
-                manifest
+        fs::create_dir_all(&output_dir).map_err(output_failed)?;
+        remove_leftovers(&output_dir).map_err(output_failed)?;
+        // Saved before the first photo: it claims the folder for Lume, even if the run is canceled
+        // right away, and the files about to be written, even if the app is killed.
+        let new = manifest.is_none();
+        let mut manifest = manifest.unwrap_or_else(|| Manifest::empty(&preset.id));
+        let expected = expected_outputs(&manifest, &tasks);
+        if new || !expected.is_empty() {
+            manifest.pending.extend(expected);
+            let saved =
+                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes());
+            match saved {
+                Err(e) if new => return Err(output_failed(e)),
+                // Another program has it open: the run saves it again after each photo.
+                Err(e) => eprintln!("[jobs] manifest write failed: {e}"),
+                Ok(()) => {}
             }
-        };
+        }
 
         let (job_id, total) = (reservation.job.id.clone(), tasks.len());
         reservation.job.total.store(total, Ordering::Relaxed);
@@ -365,11 +453,13 @@ impl Jobs {
                 rendered: 0,
                 copied: 0,
                 done: 0,
-                failed: vec![],
+                failed,
             }),
             listener: Box::new(listener),
         };
-        let threads = setup.threads;
+        let edits = tasks.iter().filter(|t| t.copy_from.is_none());
+        let pixels = edits.map(|t| by_name[t.source.as_str()].pixels).collect();
+        let threads = threads_that_fit(pixels, setup.threads, setup.memory);
         let started =
             JobStart::Started { job_id, output_name: output_name.clone(), total, skipped };
         thread::spawn(move || {
@@ -397,7 +487,7 @@ impl Jobs {
 
     /// The run in progress in a folder, if any.
     pub fn current(&self, folder: &Path) -> Option<RunningJob> {
-        self.running.lock().unwrap().get(folder).map(|job| RunningJob {
+        self.running.lock().unwrap().get(&folder_key(folder)).map(|job| RunningJob {
             id: job.id.clone(),
             done: job.done.load(Ordering::Relaxed),
             total: job.total.load(Ordering::Relaxed),
@@ -455,6 +545,9 @@ impl Run {
             // After the edits they copy.
             for task in copies.iter().take_while(|_| !self.job.is_canceled()) {
                 self.finish(task, self.copy(task));
+                let _ = changed.send(());
+            }
+            if self.forget_unwritten() {
                 let _ = changed.send(());
             }
             drop(changed);
@@ -533,6 +626,14 @@ impl Run {
         }));
     }
 
+    /// Canceled or failed photos: a name with no file is free again. True if there were any.
+    fn forget_unwritten(&self) -> bool {
+        let pending = &mut self.state.lock().unwrap().manifest.pending;
+        let before = pending.len();
+        pending.retain(|p| self.output_dir.join(&p.output).exists());
+        pending.len() < before
+    }
+
     fn save_manifest(&self) -> io::Result<()> {
         let text = self.state.lock().unwrap().manifest.to_json();
         write_atomic(&self.output_dir.join(MANIFEST_NAME), text.as_bytes())
@@ -582,7 +683,7 @@ mod tests {
     use std::sync::mpsc::Sender;
 
     use super::*;
-    use crate::files::test_support::{names, source};
+    use crate::files::test_support::{lock, names, source};
     use crate::images::facts;
     use crate::presets::{Operation, built_in};
     use crate::scan::Scanner;
@@ -640,12 +741,12 @@ mod tests {
             lines
         }
 
-        /// Everything in the folder.
+        /// Every photo in the folder.
         fn everything(&self) -> JobRequest {
             JobRequest {
                 folder: String::new(),
                 preset_id: self.preset.id.clone(),
-                include: names(self.dir.path()),
+                include: file_names(self.dir.path()).unwrap(),
                 choice: None,
                 output_name: None,
             }
@@ -657,6 +758,7 @@ mod tests {
                 compiled: Arc::new(Compiled::new(&self.preset, None)),
                 edit: self.edit.clone(),
                 threads: self.threads,
+                memory: u64::MAX,
             };
             let folder = self.dir.path();
             let scan = || Scanner::default().scan(folder);
@@ -715,6 +817,25 @@ mod tests {
         // The originals are untouched.
         let original = fs::read(env.dir.path().join("scene.jpg")).unwrap();
         assert_eq!(original, fs::read(source("scene.jpg")).unwrap());
+    }
+
+    #[test]
+    fn edits_as_many_photos_at_a_time_as_fit_in_the_memory() {
+        const GB: u64 = 1 << 30;
+        const MP: u64 = 1_000_000;
+        let fit = |pixels: &[u64], memory| threads_that_fit(pixels.to_vec(), 15, memory);
+        // With memory to spare, only the cores count.
+        assert_eq!(fit(&[24 * MP; 50], 16 * GB), 15);
+        assert_eq!(fit(&[24 * MP; 50], 4 * GB), 8);
+        assert_eq!(fit(&[50 * MP; 50], 4 * GB), 4);
+        // One panorama does not slow down a whole folder of small photos.
+        let mut mixed = vec![2 * MP; 50];
+        mixed[20] = 150 * MP;
+        assert_eq!(fit(&mixed, 4 * GB), 15);
+        // Always at least one.
+        assert_eq!(fit(&[200 * MP; 3], GB), 1);
+        assert_eq!(fit(&[], GB), 1);
+        assert_eq!(fit(&[u64::MAX; 2], u64::MAX), 1);
     }
 
     #[test]
@@ -812,10 +933,10 @@ mod tests {
     fn applies_only_to_the_photos_included_in_the_order_given() {
         let mut env = env();
         env.threads = 1;
-        // The unknown name and the repeated one change nothing.
+        // The repeated name changes nothing; the unknown one is only accounted for.
         let names = ["tones.webp", "gradient.png", "../scene.jpg", "tones.webp"];
         let (_, progress, summary) = env.apply(&include(env.everything(), &names));
-        assert_eq!(counts(&summary), [2, 0, 0, 0, 0]);
+        assert_eq!(counts(&summary), [2, 0, 0, 1, 0]);
         let order: Vec<_> = progress.iter().map(|p| p.current.as_str()).collect();
         assert_eq!(order, ["tones.webp", "gradient.png"]);
         assert_eq!(env.outputs(), [".lume.json", "gradient.jpg", "tones.jpg"]);
@@ -876,6 +997,9 @@ mod tests {
         let running = env.jobs.current(env.dir.path()).unwrap();
         assert_eq!((running.done, running.total), (0, 3));
         assert_eq!(env.refused(&env.everything()).unwrap_err().code, "busy");
+        let shouted = PathBuf::from(env.dir.path().to_str().unwrap().to_uppercase());
+        assert_eq!(env.jobs.reserve(&shouted).err().unwrap().code, "busy");
+        assert_eq!(env.jobs.current(&shouted).unwrap().id, running.id);
         drop(release);
         assert!(events.iter().any(|e| matches!(e, JobEvent::Done(_))));
         assert_eq!(env.jobs.current(env.dir.path()), None);
@@ -896,10 +1020,54 @@ mod tests {
         let summary = env.apply_all();
         assert!(summary.canceled);
         assert_eq!(counts(&summary), [1, 0, 0, 0, 2]);
+        assert_eq!(env.manifest().pending, []);
         assert!(env.outputs().iter().all(|n| !n.ends_with(TMP_SUFFIX)));
 
         env.edit = Arc::new(edit_to);
         assert_eq!(counts(&env.apply_all()), [2, 0, 1, 0, 0]);
+    }
+
+    /// The state on disk if the app is killed after the photos are written and before the manifest
+    /// is: the one saved when the run started.
+    #[test]
+    fn makes_no_second_copy_after_the_app_is_killed() {
+        let mut env = env();
+        env.add("gradient.png", "gradient copy.png");
+        let started = Arc::new(Mutex::new(None));
+        let (first, path) = (started.clone(), env.out(MANIFEST_NAME));
+        env.edit = Arc::new(move |source, output, compiled| {
+            first.lock().unwrap().get_or_insert_with(|| fs::read(&path).unwrap());
+            edit_to(source, output, compiled)
+        });
+        env.apply_all();
+        let files = env.outputs();
+        assert_eq!(env.manifest().pending, []);
+        let killed = started.lock().unwrap().clone().unwrap();
+        fs::write(env.out(MANIFEST_NAME), &killed).unwrap();
+        assert_eq!((env.manifest().entries.len(), env.manifest().pending.len()), (0, 4));
+
+        // Not every photo at once, nor in the same order.
+        assert_eq!(
+            counts(&env.apply(&include(env.everything(), &["scene.jpg"])).2),
+            [1, 0, 0, 0, 0]
+        );
+        assert_eq!(counts(&env.apply_all()), [2, 1, 1, 0, 0]);
+        assert_eq!(env.outputs(), files);
+        assert_eq!((env.manifest().entries.len(), env.manifest().pending.len()), (4, 0));
+    }
+
+    #[test]
+    fn leaves_alone_a_file_put_in_the_place_of_one_never_written() {
+        let env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        let mut manifest = env.manifest();
+        manifest.pending =
+            vec![Pending { source: "tones.webp".into(), output: "tones.jpg".into() }];
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+        fs::copy(source("scene.jpg"), env.out("tones.jpg")).unwrap();
+        env.apply_all();
+        assert_eq!(fs::read(env.out("tones.jpg")).unwrap(), fs::read(source("scene.jpg")).unwrap());
+        assert!(env.entries().contains(&"tones.webp > tones-2.jpg".into()));
     }
 
     #[test]
@@ -924,11 +1092,84 @@ mod tests {
     }
 
     #[test]
+    fn accounts_for_every_photo_asked_for_even_the_ones_it_could_not_read() {
+        let env = env();
+        let names = ["gradient.png", "scene.jpg", "gone.jpg"];
+        let request = include(env.everything(), &names);
+        let locked = lock(&env.dir.path().join("scene.jpg"));
+        let summary = env.apply(&request).2;
+        assert_eq!(counts(&summary), [1, 0, 0, 2, 0]);
+        let failed =
+            |name: &str, message: &str| JobFailure { name: name.into(), message: message.into() };
+        assert_eq!(summary.failed, [failed("scene.jpg", UNREADABLE), failed("gone.jpg", GONE)]);
+
+        // None at all: nothing runs.
+        let alone = include(env.everything(), &["scene.jpg"]);
+        assert_eq!(env.refused(&alone).unwrap_err().code, "nothing-readable");
+        drop(locked);
+        assert_eq!(counts(&env.apply(&request).2), [1, 0, 1, 1, 0]);
+    }
+
+    #[test]
+    fn says_that_a_photo_is_in_use_not_that_it_is_broken() {
+        let mut env = env();
+        // Locked after the folder was read.
+        let locked = Mutex::new(None);
+        env.edit = Arc::new(move |source, output, compiled| {
+            if source.ends_with("scene.jpg") {
+                *locked.lock().unwrap() = Some(lock(source));
+            }
+            edit_to(source, output, compiled)
+        });
+        let summary = env.apply_all();
+        assert_eq!(counts(&summary), [2, 0, 0, 1, 0]);
+        let message = "A foto está em uso por outro programa.".into();
+        assert_eq!(summary.failed, [JobFailure { name: "scene.jpg".into(), message }]);
+    }
+
+    #[test]
+    fn edits_photos_in_a_folder_with_a_very_long_path() {
+        let env = env();
+        let folder = env.dir.path().join("a".repeat(150)).join("b".repeat(150));
+        fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("scene.jpg");
+        fs::copy(source("scene.jpg"), &photo).unwrap();
+        assert!(facts(&photo).dhash.is_some());
+        let output = folder.join("out.jpg");
+        edit_to(&photo, &output, &Compiled::new(&env.preset, None)).unwrap();
+        assert_eq!(facts(&output).lume_mark.as_deref(), Some("lume:dark-aesthetic@v1"));
+    }
+
+    #[test]
     fn says_why_a_photo_failed() {
         let io = |code| EditError::Io(io::Error::from_raw_os_error(code)).describe();
         // ERROR_DISK_FULL, ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
         assert_eq!([io(112), io(5), io(32)], ["Sem espaço em disco.", USED, USED]);
         assert_eq!(io(1), "Não foi possível editar esta foto.");
+        let read = |code| describe_read(&io::Error::from_raw_os_error(code));
+        // ERROR_FILE_NOT_FOUND and ERROR_ACCESS_DENIED.
+        assert_eq!(
+            [read(2), read(5)],
+            ["A foto não está mais na pasta.", "Sem permissão para ler esta foto."]
+        );
+    }
+
+    #[test]
+    fn says_why_the_output_folder_cannot_be_written() {
+        // ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT and ERROR_DISK_FULL.
+        for (code, reason) in [(5, USED), (19, "protegido"), (112, "Sem espaço")] {
+            let error = output_failed(io::Error::from_raw_os_error(code));
+            assert_eq!(error.code, "output-failed");
+            assert!(error.message.contains(reason), "{error:?}");
+        }
+        assert_eq!(output_failed(io::Error::other(r"C:\Users")).code, "internal");
+
+        let env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        fs::write(env.out("x.jpg.tmp"), "left over").unwrap();
+        let _locked = lock(&env.out("x.jpg.tmp"));
+        assert_eq!(env.refused(&env.everything()).unwrap_err().code, "output-failed");
+        assert_eq!(env.jobs.current(env.dir.path()), None);
     }
 
     #[test]

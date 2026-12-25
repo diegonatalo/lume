@@ -82,6 +82,13 @@ pub fn plan(input: &PlanInput) -> Plan {
     // (made by Lume or not) and every name the manifest promised to an original.
     let mut taken = on_disk.clone();
     taken.extend(entries.iter().map(|e| name_key(&e.output)));
+    // Written by a run that was interrupted before it could record them.
+    let pending = input.manifest.map_or(&[][..], |m| &m.pending);
+    taken.extend(pending.iter().map(|p| name_key(&p.output)));
+    let promised = |photo: &PlanPhoto| {
+        let entry = by_source.get(photo.name.as_str()).map(|e| &e.output);
+        entry.or_else(|| pending.iter().find(|p| p.source == photo.name).map(|p| &p.output))
+    };
 
     let entry_of = |photo: &PlanPhoto| by_source.get(photo.name.as_str()).copied();
     let is_up_to_date = |photo: &PlanPhoto| {
@@ -115,7 +122,7 @@ pub fn plan(input: &PlanInput) -> Plan {
             continue;
         }
         // Keep the name this original had; otherwise take a free one.
-        let output = entry_of(photo).map(|e| e.output.clone()).unwrap_or_else(|| {
+        let output = promised(photo).cloned().unwrap_or_else(|| {
             let output = unique_output_name(&photo.name, &taken);
             taken.insert(name_key(&output));
             output
@@ -140,6 +147,7 @@ pub fn versioned_folder_name(preset_id: &str, version: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::Pending;
 
     fn h(c: char) -> String {
         c.to_string().repeat(64)
@@ -266,6 +274,29 @@ mod tests {
             Case { entries, ..case(&[("a.webp", '5')]) }.run(),
             lines(&["a.webp > a-2.jpg"], 0)
         );
+    }
+
+    #[test]
+    fn writes_again_the_file_an_interrupted_run_left_without_an_entry() {
+        let photos = [PlanPhoto { name: "a.png".into(), hash: h('1') }];
+        let mut manifest = Manifest::empty("dark-aesthetic");
+        manifest.pending = vec![Pending { source: "a.png".into(), output: "a.jpg".into() }];
+        let output = |source: &str| {
+            let photos = [PlanPhoto { name: source.into(), ..photos[0].clone() }];
+            let planned = plan(&PlanInput {
+                photos: &photos,
+                manifest: Some(&manifest),
+                preset: &preset(),
+                output_files: &["a.jpg".into()],
+                folder_names: &["a.png".into(), "a.webp".into()],
+                redo_all: false,
+            });
+            let Plan::Run { tasks, .. } = planned else { panic!("expected a run") };
+            tasks[0].output.clone()
+        };
+        assert_eq!(output("a.png"), "a.jpg");
+        // It belongs to that original only.
+        assert_eq!(output("a.webp"), "a-2.jpg");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 
 use crate::color::Compiled;
-use crate::files::{is_sha256, write_atomic};
+use crate::files::{hash_file, is_sha256, write_atomic};
 use crate::images::{preview, thumbnail};
 use crate::presets::Preset;
 use crate::vips::{Bytes, ImageError};
@@ -65,11 +65,15 @@ impl Previews {
         Self { dir, making: Mutex::default(), made: Condvar::new() }
     }
 
+    /// The image `<hash>-<kind>.jpg`, made from the photo only if it is not there yet.
     fn cached(
         &self,
-        name: String,
+        hash: &str,
+        kind: &str,
+        photo: &Path,
         make: impl FnOnce() -> Result<Bytes, ImageError>,
     ) -> Result<Vec<u8>, ImageError> {
+        let name = format!("{hash}-{kind}.jpg");
         let file = self.dir.join(&name);
         let mut making =
             self.made.wait_while(self.making.lock().unwrap(), |m| m.contains(&name)).unwrap();
@@ -81,6 +85,11 @@ impl Previews {
             return Ok(data);
         }
         let data = make()?;
+        // Replaced since the folder was read: this is the image of another photo, and here (or
+        // in the page, which keeps it too) it would pass for this one from now on.
+        if !hash_file(photo).is_ok_and(|now| now == hash) {
+            return Err(ImageError::Failed("the photo changed on disk".into()));
+        }
         let saved = std::fs::create_dir_all(&self.dir).and_then(|()| write_atomic(&file, &data));
         if let Err(e) = saved {
             // The image still shows; it is made again the next time.
@@ -90,11 +99,11 @@ impl Previews {
     }
 
     pub fn thumb(&self, hash: &str, photo: &Path) -> Result<Vec<u8>, ImageError> {
-        self.cached(format!("{hash}-thumb.jpg"), || thumbnail(photo))
+        self.cached(hash, "thumb", photo, || thumbnail(photo))
     }
 
     pub fn before(&self, hash: &str, photo: &Path) -> Result<Vec<u8>, ImageError> {
-        self.cached(format!("{hash}-before.jpg"), || preview(photo, None))
+        self.cached(hash, "before", photo, || preview(photo, None))
     }
 
     pub fn after(
@@ -104,8 +113,8 @@ impl Previews {
         preset: &Preset,
         compiled: &Compiled,
     ) -> Result<Vec<u8>, ImageError> {
-        let params = &preset.params_hash()[..16];
-        self.cached(format!("{hash}-{}-{params}.jpg", preset.id), || preview(photo, Some(compiled)))
+        let kind = format!("{}-{}", preset.id, &preset.params_hash()[..16]);
+        self.cached(hash, &kind, photo, || preview(photo, Some(compiled)))
     }
 }
 
@@ -152,7 +161,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let previews = Previews::new(dir.path().join("cache"));
         let photo = source("scene.jpg");
-        let hash = "a".repeat(64);
+        let hash = hash_file(&photo).unwrap();
         let first = previews.thumb(&hash, &photo).unwrap();
         previews.before(&hash, &photo).unwrap();
         let dark = &built_in()[0];
@@ -174,13 +183,15 @@ mod tests {
     fn makes_an_image_asked_for_twice_at_once_only_once() {
         let dir = tempfile::tempdir().unwrap();
         let previews = Previews::new(dir.path().to_owned());
+        let photo = source("noise.png");
+        let hash = hash_file(&photo).unwrap();
         let made = std::sync::atomic::AtomicU32::new(0);
         std::thread::scope(|s| {
             for _ in 0..8 {
                 s.spawn(|| {
-                    previews.cached("x.jpg".into(), || {
+                    previews.cached(&hash, "thumb", &photo, || {
                         made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        thumbnail(&source("noise.png"))
+                        thumbnail(&photo)
                     })
                 });
             }
@@ -192,7 +203,30 @@ mod tests {
     fn a_photo_that_cannot_be_read_does_not_block_the_next_try() {
         let dir = tempfile::tempdir().unwrap();
         let previews = Previews::new(dir.path().to_owned());
-        assert!(previews.thumb("x", Path::new("gone.jpg")).is_err());
-        assert!(previews.thumb("x", &source("noise.png")).is_ok());
+        let photo = source("noise.png");
+        let hash = hash_file(&photo).unwrap();
+        assert!(previews.thumb(&hash, Path::new("gone.jpg")).is_err());
+        assert!(previews.thumb(&hash, &photo).is_ok());
+    }
+
+    #[test]
+    fn never_keeps_the_image_of_a_photo_that_took_the_place_of_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let previews = Previews::new(dir.path().join("cache"));
+        let photo = dir.path().join("a.png");
+        std::fs::copy(source("noise.png"), &photo).unwrap();
+        let hash = hash_file(&photo).unwrap();
+        // Replaced after the folder was read, and then while the image was made.
+        std::fs::copy(source("gradient.png"), &photo).unwrap();
+        assert!(previews.thumb(&hash, &photo).is_err());
+        std::fs::copy(source("noise.png"), &photo).unwrap();
+        let replaced = previews.cached(&hash, "thumb", &photo, || {
+            std::fs::copy(source("gradient.png"), &photo).unwrap();
+            thumbnail(&photo)
+        });
+        assert!(replaced.is_err());
+        std::fs::copy(source("noise.png"), &photo).unwrap();
+        let right = thumbnail(&photo).unwrap().to_vec();
+        assert_eq!(previews.thumb(&hash, &photo).unwrap(), right);
     }
 }

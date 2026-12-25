@@ -17,8 +17,9 @@ use crate::launch::folder_for_launch;
 use crate::naming::validate_folder_name;
 use crate::preset_store::PresetStore;
 use crate::previews::{ImageRequest, Previews};
-use crate::scan::{ScannedPhoto, Scanner, worker_count};
+use crate::scan::{Scan, ScannedPhoto, Scanner, worker_count};
 use crate::settings::SettingsStore;
+use crate::vips::free_memory;
 use crate::watcher::FolderWatcher;
 
 /// How long the folder must be quiet before it is read again.
@@ -29,6 +30,8 @@ pub struct FolderView {
     pub path: PathBuf,
     pub name: String,
     pub photos: Vec<ScannedPhoto>,
+    /// Names of the photos that could not be opened, left out of `photos`.
+    pub unreadable: Vec<String>,
     /// The run in progress in this folder, if any.
     pub job: Option<RunningJob>,
 }
@@ -101,11 +104,12 @@ impl Lume {
     }
 
     fn view(&self, folder: &Path) -> AppResult<FolderView> {
-        let photos = self.scanner.scan(folder)?;
+        let Scan { photos, unreadable } = self.scanner.scan(folder)?;
         let paths = photos.iter().map(|p| (p.hash.clone(), folder.join(&p.name)));
         self.photos.lock().unwrap().extend(paths);
         let job = self.jobs.current(folder);
-        Ok(FolderView { path: folder.to_owned(), name: folder_name(folder), photos, job })
+        let name = folder_name(folder);
+        Ok(FolderView { path: folder.to_owned(), name, photos, unreadable, job })
     }
 
     fn watch(self: &Arc<Self>, folder: &Path) {
@@ -195,6 +199,7 @@ impl Lume {
             compiled: self.presets.compile(&preset)?,
             edit: Arc::new(edit_to),
             threads: worker_count(),
+            memory: free_memory(),
         };
         let app = self.clone();
         self.jobs.start(

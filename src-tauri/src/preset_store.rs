@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use crate::color::Compiled;
+use crate::color::{Compiled, lut_size_changed};
 use crate::cube::{Cube, parse_cube};
 use crate::error::{AppError, AppResult};
 use crate::files::{is_sha256, sha256, write_atomic};
@@ -32,6 +32,8 @@ pub struct PresetStore {
     writing: Mutex<()>,
     /// Compiled once per version of the parameters.
     compiled: Mutex<HashMap<String, Arc<Compiled>>>,
+    /// Imported LUTs of presets from 0.2.0 or earlier: whether their colors changed since.
+    changed: Mutex<HashMap<String, bool>>,
 }
 
 fn unknown() -> AppError {
@@ -54,7 +56,12 @@ fn cut(text: &str, max: usize) -> String {
 
 impl PresetStore {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, writing: Mutex::default(), compiled: Mutex::default() }
+        Self {
+            dir,
+            writing: Mutex::default(),
+            compiled: Mutex::default(),
+            changed: Mutex::default(),
+        }
     }
 
     fn user_presets(&self) -> Vec<Preset> {
@@ -62,12 +69,36 @@ impl PresetStore {
             let name = entry.file_name().into_string().ok()?;
             let id = name.strip_suffix(".json")?;
             let preset: Preset = serde_json::from_slice(&fs::read(entry.path()).ok()?).ok()?;
-            (preset.id == id && preset.is_valid() && !is_built_in(id)).then_some(preset)
+            let ok = preset.id == id && preset.is_valid() && !is_built_in(id);
+            ok.then(|| self.with_current_version(preset))
         };
         let entries = fs::read_dir(&self.dir).into_iter().flatten().flatten();
         let mut presets: Vec<_> = entries.filter_map(read).collect();
         presets.sort_by_cached_key(|p| (fold(&p.name), p.name.clone(), p.id.clone()));
         presets
+    }
+
+    /// After 0.2.0 the LUT of some cubes got finer, which changes the result: a preset saved
+    /// before counts as one version later, so the manifests notice it. The file stays as it is
+    /// until the person saves the preset.
+    fn with_current_version(&self, mut preset: Preset) -> Preset {
+        if let Some(cube) = preset.cube.as_mut().filter(|c| !c.aligned)
+            && let Some(changed) = self.cube_changed(&cube.sha256)
+        {
+            cube.aligned = true;
+            preset.version += u64::from(changed);
+        }
+        preset
+    }
+
+    /// None if the LUT cannot be read.
+    fn cube_changed(&self, hash: &str) -> Option<bool> {
+        if let Some(changed) = self.changed.lock().unwrap().get(hash) {
+            return Some(*changed);
+        }
+        let changed = lut_size_changed(self.load_cube(hash).ok()?.lut.size);
+        self.changed.lock().unwrap().insert(hash.to_owned(), changed);
+        Some(changed)
     }
 
     /// Presets of the app first, then the person's, by name.
@@ -110,7 +141,11 @@ impl PresetStore {
             version: current.map_or(1, |c| c.version),
             name: draft.name.trim().to_owned(),
             description: draft.description,
-            cube: draft.cube,
+            // A new preset starts with the current LUT size.
+            cube: draft.cube.map(|cube| {
+                let aligned = current.and_then(|c| c.cube.as_ref()).is_none_or(|c| c.aligned);
+                CubeRef { aligned, ..cube }
+            }),
             operations: draft.operations,
             vignette: draft.vignette,
         };
@@ -162,7 +197,7 @@ impl PresetStore {
             id: None,
             name: if name.trim().is_empty() { "LUT importada".into() } else { name },
             description: cut(&format!("LUT importada de {file}."), 200),
-            cube: Some(CubeRef { file, sha256: hash }),
+            cube: Some(CubeRef { file, sha256: hash, aligned: true }),
             operations: vec![],
             vignette: None,
         })
@@ -321,6 +356,41 @@ mod tests {
         assert_eq!(names(&stored), [format!("{}.cube", cube.sha256)]);
         assert_eq!(store.load_cube(&cube.sha256).unwrap().lut.size, 2);
         assert!(store.compile(&saved).is_ok());
+    }
+
+    #[test]
+    fn counts_the_finer_lut_as_a_new_version_of_a_preset_saved_before_it() {
+        let (dir, store) = setup();
+        let import = |size: usize| {
+            let nodes = "0.5 0.5 0.5\n".repeat(size.pow(3));
+            let path = dir.path().join(format!("look-{size}.cube"));
+            fs::write(&path, format!("LUT_3D_SIZE {size}\n{nodes}")).unwrap();
+            store.import_cube(&path).unwrap().preset
+        };
+        for (size, version) in [(25, 4), (17, 3)] {
+            let saved = import(size);
+            assert_eq!((saved.version, store.find(&saved.id).unwrap().version), (1, 1));
+            // As 0.2.0 wrote it, at version 3.
+            let hash = &saved.cube.as_ref().unwrap().sha256;
+            let old = json!({
+                "id": saved.id, "version": 3, "name": saved.name, "description": "",
+                "cube": { "file": "look.cube", "sha256": hash }, "operations": []
+            });
+            let file = dir.path().join("presets").join(format!("{}.json", saved.id));
+            fs::write(&file, old.to_string()).unwrap();
+            let found = store.find(&saved.id).unwrap();
+            assert_eq!(found.version, version);
+            assert_eq!(fs::read_to_string(&file).unwrap(), old.to_string());
+            // Saved again, it keeps that version: the change counts once.
+            let renamed = PresetDraft {
+                name: "Outro nome".into(),
+                cube: found.cube,
+                operations: vec![],
+                ..update(&saved.id)
+            };
+            assert_eq!(store.save(renamed).unwrap().preset.version, version);
+            assert_eq!(store.find(&saved.id).unwrap().version, version);
+        }
     }
 
     #[test]

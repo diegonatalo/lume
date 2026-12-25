@@ -11,7 +11,8 @@ use crate::settings::SettingsStore;
 
 #[derive(Default)]
 pub struct FolderAccess {
-    picked: Mutex<HashSet<PathBuf>>,
+    /// By `folder_key`.
+    picked: Mutex<HashSet<String>>,
 }
 
 /// Absolute, without `..` or a separator at the end.
@@ -19,19 +20,25 @@ pub fn normalize(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned()).components().collect()
 }
 
+/// The same for every spelling of a folder: Windows ignores case.
+pub fn folder_key(path: &Path) -> String {
+    normalize(path).to_string_lossy().to_lowercase()
+}
+
 impl FolderAccess {
     /// Records a folder the person just picked; returns it normalized.
     pub fn allow(&self, path: &Path) -> PathBuf {
         let folder = normalize(path);
-        self.picked.lock().unwrap().insert(folder.clone());
+        self.picked.lock().unwrap().insert(folder_key(&folder));
         folder
     }
 
     /// Fails unless `path` was picked by the person and still is a folder.
     pub fn authorize(&self, settings: &SettingsStore, path: &str) -> AppResult<PathBuf> {
         let folder = normalize(Path::new(path));
-        let recent = || settings.recent().iter().any(|f| normalize(Path::new(f)) == folder);
-        if !self.picked.lock().unwrap().contains(&folder) && !recent() {
+        let key = folder_key(&folder);
+        let recent = || settings.recent().iter().any(|f| folder_key(Path::new(f)) == key);
+        if !self.picked.lock().unwrap().contains(&key) && !recent() {
             let message = "Abra esta pasta pelo botão \"Escolher pasta\".";
             return Err(AppError::new("forbidden-folder", message));
         }
@@ -80,6 +87,8 @@ mod tests {
             let folder = access.authorize(&settings, spelling.to_str().unwrap()).unwrap();
             assert_eq!(folder, dir.path());
         }
+        let shouted = dir.path().to_str().unwrap().to_uppercase();
+        assert!(access.authorize(&settings, &shouted).is_ok());
     }
 
     #[test]

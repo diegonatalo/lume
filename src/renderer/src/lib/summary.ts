@@ -16,6 +16,12 @@ export const summaryText = (s: JobSummary): string => {
   return `${head}: ${joinList(parts)}.${tail}`
 }
 
+/** For the photos of the folder that could not be opened. */
+export const unreadableText = (count: number): string =>
+  count === 1
+    ? '1 foto não pôde ser lida e ficou fora da lista. Se ela estiver em uso por outro programa, feche-o e abra a pasta de novo.'
+    : `${count} fotos não puderam ser lidas e ficaram fora da lista. Se elas estiverem em uso por outro programa, feche-o e abra a pasta de novo.`
+
 /** "a", "a e b", "a, b e c" */
 export const joinList = (items: string[]): string =>
   items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} e ${items.at(-1)}`
