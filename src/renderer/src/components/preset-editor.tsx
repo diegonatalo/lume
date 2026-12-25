@@ -155,7 +155,8 @@ export const PresetEditor = ({
   }
 
   return (
-    <div className="flex h-screen flex-col">
+    // On a narrow window the page scrolls under the preview; on a wide one, only the adjustments.
+    <div className="flex min-h-screen flex-col md:h-screen">
       <header className="border-ink-700 flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-6 py-3">
         <Button variant="ghost" onClick={onClose}>
           ← Voltar
@@ -185,7 +186,10 @@ export const PresetEditor = ({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:flex-row">
-        <section aria-label="Prévia" className="flex min-h-64 min-w-0 flex-1 flex-col">
+        <section
+          aria-label="Prévia"
+          className="bg-ink-950 flex min-w-0 flex-col max-md:sticky max-md:top-0 max-md:z-10 max-md:h-[45vh] max-md:py-2 md:flex-1"
+        >
           {photo && !waitingCube ? (
             <Preview key={photo} hash={photo} showOriginal={showOriginal} compiled={compiled} />
           ) : (
@@ -197,7 +201,8 @@ export const PresetEditor = ({
 
         <section
           aria-label="Ajustes"
-          className="flex w-full shrink-0 flex-col gap-4 overflow-y-auto md:w-80"
+          // The focus never lands behind the preview.
+          className="flex w-full shrink-0 flex-col gap-4 max-md:**:scroll-mt-[50vh] md:w-80 md:overflow-y-auto"
         >
           {initial === null && (
             <p className="text-sm text-amber-200">
