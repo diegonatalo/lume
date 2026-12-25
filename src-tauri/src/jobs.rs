@@ -152,12 +152,7 @@ impl EditError {
             Self::Image(ImageError::Unsupported) => "Formato não suportado ou arquivo corrompido.",
             Self::Image(ImageError::Failed(_)) => "Não foi possível editar esta foto.",
             Self::Image(ImageError::Io(e)) => describe_read(e),
-            Self::Io(e) => match e.kind() {
-                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Sem espaço em disco.",
-                io::ErrorKind::PermissionDenied => USED,
-                _ if is_locked(e) => USED,
-                _ => "Não foi possível editar esta foto.",
-            },
+            Self::Io(e) => describe_write(e).unwrap_or("Não foi possível editar esta foto."),
         }
     }
 }
@@ -167,6 +162,28 @@ const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
 /// Windows: another program has the file open.
 fn is_locked(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Why a file could not be written, for the person. None if the system's reason says nothing.
+fn describe_write(error: &io::Error) -> Option<&'static str> {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Some("Sem espaço em disco."),
+        io::ErrorKind::ReadOnlyFilesystem => Some("O disco está protegido contra gravação."),
+        io::ErrorKind::PermissionDenied => Some(USED),
+        _ if is_locked(error) => Some(USED),
+        _ => None,
+    }
+}
+
+/// The output folder could not be made or prepared.
+fn output_failed(error: io::Error) -> AppError {
+    match describe_write(&error) {
+        Some(reason) => {
+            let message = format!("Não foi possível gravar na pasta de saída. {reason}");
+            AppError::new("output-failed", message)
+        }
+        None => error.into(),
+    }
 }
 
 /// Why a photo could not be opened, for the person.
@@ -352,14 +369,15 @@ impl Jobs {
             }
         };
 
-        fs::create_dir_all(&output_dir)?;
-        remove_leftovers(&output_dir)?;
+        fs::create_dir_all(&output_dir).map_err(output_failed)?;
+        remove_leftovers(&output_dir).map_err(output_failed)?;
         let manifest = match manifest {
             Some(manifest) => manifest,
             // Claims the folder for Lume even if the run is canceled before the first photo.
             None => {
                 let manifest = Manifest::empty(&preset.id);
-                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes())?;
+                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes())
+                    .map_err(output_failed)?;
                 manifest
             }
         };
@@ -986,6 +1004,24 @@ mod tests {
             [read(2), read(5)],
             ["A foto não está mais na pasta.", "Sem permissão para ler esta foto."]
         );
+    }
+
+    #[test]
+    fn says_why_the_output_folder_cannot_be_written() {
+        // ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT and ERROR_DISK_FULL.
+        for (code, reason) in [(5, USED), (19, "protegido"), (112, "Sem espaço")] {
+            let error = output_failed(io::Error::from_raw_os_error(code));
+            assert_eq!(error.code, "output-failed");
+            assert!(error.message.contains(reason), "{error:?}");
+        }
+        assert_eq!(output_failed(io::Error::other(r"C:\Users")).code, "internal");
+
+        let env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        fs::write(env.out("x.jpg.tmp"), "left over").unwrap();
+        let _locked = lock(&env.out("x.jpg.tmp"));
+        assert_eq!(env.refused(&env.everything()).unwrap_err().code, "output-failed");
+        assert_eq!(env.jobs.current(env.dir.path()), None);
     }
 
     #[test]
