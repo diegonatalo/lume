@@ -35,6 +35,7 @@ const show = (unreadable: string[] = []): void => {
       presets={[preset]}
       finishedJobs={{ current: new Map() }}
       onPresetsChanged={async () => [preset]}
+      onUnsavedChange={() => {}}
       onClose={() => {}}
     />
   )

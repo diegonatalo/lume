@@ -66,6 +66,6 @@ export type LumeEvents = {
   'job:done': JobSummary
   /** The open folder changed on disk: photos added, removed or replaced. */
   'folder:changed': ScannedFolder
-  /** Another launch asked for a folder: call folder_launch to open it. */
-  'folder:launch-requested': undefined
+  /** Another launch asked for a folder (null: not a folder): call folder_launch to open it. */
+  'folder:launch-requested': { folder: string | null }
 }

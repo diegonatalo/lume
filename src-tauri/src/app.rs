@@ -53,9 +53,10 @@ pub enum Event {
     /// The open folder changed on disk: photos added, removed or replaced.
     #[serde(rename = "folder:changed")]
     FolderChanged(FolderView),
-    /// Another launch asked for a folder: the page calls `folder_launch` to open it.
+    /// Another launch asked for a folder (null: the path is not one): the page calls
+    /// `folder_launch` to open it.
     #[serde(rename = "folder:launch-requested")]
-    LaunchRequested,
+    LaunchRequested { folder: Option<PathBuf> },
 }
 
 pub struct Lume {
@@ -161,8 +162,9 @@ impl Lume {
     }
 
     pub fn request_launch(&self, path: PathBuf) {
+        let folder = folder_for_launch(&path);
         *self.launch.lock().unwrap() = Some(path);
-        self.emit(Event::LaunchRequested);
+        self.emit(Event::LaunchRequested { folder });
     }
 
     /// The screen went back to the start: stops watching.
@@ -332,10 +334,11 @@ mod tests {
         let env = Env::new();
         assert!(env.app.open_launched().unwrap().is_none());
         env.app.request_launch(env.folder().join("a.jpg"));
-        env.event("folder:launch-requested");
+        assert_eq!(env.event("folder:launch-requested"), json!({ "folder": env.path() }));
         assert_eq!(env.app.open_launched().unwrap().unwrap().path, env.folder());
         assert!(env.app.open_launched().unwrap().is_none());
         env.app.request_launch(env.folder().join("gone"));
+        assert_eq!(env.event("folder:launch-requested"), json!({ "folder": null }));
         let error = env.app.open_launched().unwrap_err();
         assert_eq!(error.code, "launch-not-folder");
         assert!(error.message.contains("gone"));

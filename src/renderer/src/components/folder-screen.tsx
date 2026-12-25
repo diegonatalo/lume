@@ -27,6 +27,8 @@ type Props = {
   finishedJobs: React.RefObject<Map<string, JobSummary>>
   /** Reloads the preset list after a change (import, save, delete). */
   onPresetsChanged: () => Promise<PresetInfo[]>
+  /** The preset editor has, or no longer has, changes that closing it would throw away. */
+  onUnsavedChange: (unsaved: boolean) => void
   onClose: () => void
 }
 
@@ -45,6 +47,7 @@ export const FolderScreen = ({
   presets,
   finishedJobs,
   onPresetsChanged,
+  onUnsavedChange,
   onClose
 }: Props): React.JSX.Element => {
   // The folder is watched: the list follows photos added or removed on disk.
@@ -221,6 +224,7 @@ export const FolderScreen = ({
         preset={preset}
         photos={photos}
         initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
+        onUnsavedChange={onUnsavedChange}
         onClose={() => closeEditor()}
         onSaved={async (saved) => {
           await onPresetsChanged()
