@@ -9,11 +9,11 @@ A interface usa [Vitest](https://vitest.dev); o app, os testes do próprio Rust.
 
 - **Fidelidade:** o `dark-aesthetic` contra referências geradas uma vez pelo script aprovado (`dark.py`) a partir de fotos sintéticas (gradiente de cores, ruído, PNG com transparência, tons de cinza, WebP e um JPEG com orientação EXIF). A diferença média por canal precisa ficar abaixo de 1/255.
 - **LUT e vinheta:** ordem dos nós, interpolação tetraédrica (exata em transformações lineares, nos seis tetraedros), precisão da LUT 33³ contra a fórmula e a vinheta nos cantos e em imagens largas.
-- **Planejamento:** pular o que já está pronto, refazer a original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
+- **Planejamento:** pular o que já está pronto, perguntar antes de trocar a edição de uma original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
 - **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
 - **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
 - **Mesma cor dos dois lados:** a prévia (TypeScript) e as fotos gravadas (Rust) são comparadas com os mesmos resultados de referência.
-- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens e a validação dos comandos.
+- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias e a validação dos comandos.
 - **Instalador:** as chaves do menu de contexto em `src-tauri/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.

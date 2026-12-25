@@ -37,13 +37,13 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 ## Funcionalidades
 
 - **Pasta aberta e observada.** Pelo diálogo, pelas recentes ou por “Abrir no Lume” no Explorer. Fotos que entram ou saem da pasta aparecem na hora.
-- **Galeria.** Virtualizada, com miniaturas em cache pelo hash do conteúdo e antes e depois lado a lado, para pastas com centenas de fotos.
+- **Galeria.** Virtualizada, para centenas de fotos, com antes e depois. As prévias ficam em cache até 500 MB e podem ser limpas na tela inicial.
 - **Duplicatas e parecidas.** Cópias idênticas são editadas uma vez só; fotos quase iguais (dHash) ganham o selo “Parecida”, sem sair da seleção.
 - **Editor com prévia ao vivo.** Quinze controles de cor, luz, sombras, desbotado e vinheta, com a prévia em WebGL2 (ou na CPU) a cada mudança.
 - **Presets próprios e .cube.** Quatro presets prontos; salve variações (alterar um sobe a versão dele) ou importe uma LUT 3D .cube do Resolve ou da Adobe.
 - **Aplicar em paralelo.** Só nas fotos marcadas, com uma thread por núcleo (menos um), progresso, cancelamento e um resumo no fim.
-- **Originais intocadas.** A saída vai para <pasta>/<preset>/ em JPEG 97 sem subamostragem de croma, sem metadados (nem GPS), só com a marca do Lume.
-- **Sem sobrescrever em silêncio.** Se o preset mudou de versão, o app pergunta se refaz tudo ou usa uma pasta nova; fotos já editadas pelo Lume ficam de fora.
+- **Originais intocadas.** A saída vai para <pasta>/<preset>/ em JPEG 97 com croma 4:4:4, sem data, câmera, localização nem autoria, só com a marca do Lume.
+- **Sem sobrescrever em silêncio.** Se o preset ou a original mudou, o app pergunta antes de trocar a edição ou grava à parte; fotos já editadas pelo Lume ficam de fora.
 - **Gravação atômica.** Cada foto é gravada num .tmp e renomeada no fim; fechar o app no meio não deixa arquivo pela metade.
 
 ## Como funciona
@@ -53,7 +53,7 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 | **Abrir a pasta** | O app lista as fotos do nível de cima, calcula o SHA-256 de cada uma, procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). A pasta continua observada enquanto está aberta. |
 | **Preset** | Um JSON versionado com as operações de cor, a vinheta e, se veio de um `.cube`, a LUT importada. Tudo vira uma LUT 3D de 33³; com um `.cube` de outro tamanho, a LUT usa um múltiplo da grade dele, com pelo menos 33 pontos por lado, para não perder precisão; a vinheta é aplicada depois, pela posição do pixel. |
 | **Prévia** | O editor compila a LUT na própria interface a cada mudança e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento das fotos gravadas. |
-| **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. |
+| **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. Uma edição feita de outra original só é substituída se a pessoa escolher; a outra opção grava `foto-2.jpg` e deixa a antiga como está. |
 | **Editar** | Uma thread por núcleo (menos um), ou menos se as fotos forem grandes demais para a memória livre, lê a foto com a libvips (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
 | **Gravar** | O app renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. |
 | **Segurança** | A interface não toca em arquivos: só chama os comandos declarados, com entrada validada no Rust; caminhos só valem em pastas que a pessoa escolheu; imagens chegam por `http://lume.localhost/<tipo>/<hash>`. |
@@ -107,11 +107,11 @@ A interface usa [Vitest](https://vitest.dev); o app, os testes do próprio Rust.
 
 - **Fidelidade:** o `dark-aesthetic` contra referências geradas uma vez pelo script aprovado (`dark.py`) a partir de fotos sintéticas (gradiente de cores, ruído, PNG com transparência, tons de cinza, WebP e um JPEG com orientação EXIF). A diferença média por canal precisa ficar abaixo de 1/255.
 - **LUT e vinheta:** ordem dos nós, interpolação tetraédrica (exata em transformações lineares, nos seis tetraedros), precisão da LUT 33³ contra a fórmula e a vinheta nos cantos e em imagens largas.
-- **Planejamento:** pular o que já está pronto, refazer a original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
+- **Planejamento:** pular o que já está pronto, perguntar antes de trocar a edição de uma original alterada, colisões de nome (`foto.png` e `foto.jpg`), duplicatas copiadas, mudança de versão do preset e nomes que o Lume não criou.
 - **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
 - **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
 - **Mesma cor dos dois lados:** a prévia (TypeScript) e as fotos gravadas (Rust) são comparadas com os mesmos resultados de referência.
-- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens e a validação dos comandos.
+- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias e a validação dos comandos.
 - **Instalador:** as chaves do menu de contexto em `src-tauri/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.
