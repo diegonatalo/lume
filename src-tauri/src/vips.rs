@@ -2,7 +2,9 @@
 //! that comes with sharp, which the Electron version used: same decoders,
 //! same colors, same bytes.
 
+use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
+use std::fs::File;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::ptr::{NonNull, null, null_mut};
@@ -12,6 +14,8 @@ use std::sync::Once;
 pub enum ImageError {
     /// Not an image, or of a format the app does not read.
     Unsupported,
+    /// The file could not be opened.
+    Io(std::io::Error),
     Failed(String),
 }
 
@@ -19,6 +23,7 @@ impl std::fmt::Display for ImageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unsupported => f.write_str("unsupported format"),
+            Self::Io(error) => error.fmt(f),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -302,15 +307,29 @@ pub struct Photo {
 /// Decoded image: upright, sRGB (or gray), 8 bits.
 pub struct Picture(Image);
 
+/// Windows opens a path longer than 259 characters only in this form, which the standard library
+/// uses on its own but libvips does not.
+fn long_path(path: &str) -> Cow<'_, str> {
+    const MAX_PATH: usize = 260;
+    if path.encode_utf16().count() < MAX_PATH || path.starts_with(r"\\?\") {
+        path.into()
+    } else if let Some(share) = path.strip_prefix(r"\\") {
+        format!(r"\\?\UNC\{share}").into()
+    } else {
+        format!(r"\\?\{path}").into()
+    }
+}
+
 impl Photo {
-    pub fn open(path: &Path) -> Result<Self> {
-        let path = path.to_str().and_then(|p| CString::new(p).ok());
+    pub fn open(file: &Path) -> Result<Self> {
+        let path = file.to_str().and_then(|p| CString::new(&*long_path(p)).ok());
         let path = path.ok_or(ImageError::Unsupported)?;
         // SAFETY: a valid C string; the loader's name is static.
         let loader = unsafe {
             let name = vips_foreign_find_load(path.as_ptr());
             if name.is_null() {
-                return Err(ImageError::Unsupported);
+                // Locked, gone or forbidden is not the same as broken.
+                return Err(File::open(file).err().map_or(ImageError::Unsupported, ImageError::Io));
             }
             CStr::from_ptr(name).to_string_lossy().into_owned()
         };
@@ -570,4 +589,18 @@ fn save(image: &Image, options: &Jpeg, keep_exif: bool) -> Result<Bytes> {
         )
     };
     if code == 0 { Bytes::new(data, len) } else { Err(failed()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_path_too_long_for_windows_changes() {
+        let name = "a".repeat(300);
+        assert_eq!(long_path(r"C:\fotos\a.jpg"), r"C:\fotos\a.jpg");
+        assert_eq!(long_path(&format!(r"C:\{name}")), format!(r"\\?\C:\{name}"));
+        assert_eq!(long_path(&format!(r"\\casa\{name}")), format!(r"\\?\UNC\casa\{name}"));
+        assert_eq!(long_path(&format!(r"\\?\C:\{name}")), format!(r"\\?\C:\{name}"));
+    }
 }

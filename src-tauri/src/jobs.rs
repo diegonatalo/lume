@@ -151,11 +151,11 @@ impl EditError {
         match self {
             Self::Image(ImageError::Unsupported) => "Formato não suportado ou arquivo corrompido.",
             Self::Image(ImageError::Failed(_)) => "Não foi possível editar esta foto.",
+            Self::Image(ImageError::Io(e)) => describe_read(e),
             Self::Io(e) => match e.kind() {
                 io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "Sem espaço em disco.",
                 io::ErrorKind::PermissionDenied => USED,
-                // Windows: another program has the file open.
-                _ if matches!(e.raw_os_error(), Some(32 | 33)) => USED,
+                _ if is_locked(e) => USED,
                 _ => "Não foi possível editar esta foto.",
             },
         }
@@ -163,6 +163,21 @@ impl EditError {
 }
 
 const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
+
+/// Windows: another program has the file open.
+fn is_locked(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Why a photo could not be opened, for the person.
+fn describe_read(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound => "A foto não está mais na pasta.",
+        io::ErrorKind::PermissionDenied => "Sem permissão para ler esta foto.",
+        _ if is_locked(error) => "A foto está em uso por outro programa.",
+        _ => "Não foi possível ler esta foto.",
+    }
+}
 
 /// Edits the first file with the preset and writes the second. The app gives `edit_to`.
 pub type Edit = dyn Fn(&Path, &Path, &Compiled) -> Result<(), EditError> + Send + Sync;
@@ -579,6 +594,7 @@ impl Run {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
     use std::sync::mpsc::Sender;
 
     use super::*;
@@ -923,12 +939,53 @@ mod tests {
         assert_eq!(env.entries().len(), 3);
     }
 
+    /// Opens a file so that nobody else can.
+    fn lock(path: &Path) -> fs::File {
+        fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
+    }
+
+    #[test]
+    fn says_that_a_photo_is_in_use_not_that_it_is_broken() {
+        let mut env = env();
+        // Locked after the folder was read.
+        let locked = Mutex::new(None);
+        env.edit = Arc::new(move |source, output, compiled| {
+            if source.ends_with("scene.jpg") {
+                *locked.lock().unwrap() = Some(lock(source));
+            }
+            edit_to(source, output, compiled)
+        });
+        let summary = env.apply_all();
+        assert_eq!(counts(&summary), [2, 0, 0, 1, 0]);
+        let message = "A foto está em uso por outro programa.".into();
+        assert_eq!(summary.failed, [JobFailure { name: "scene.jpg".into(), message }]);
+    }
+
+    #[test]
+    fn edits_photos_in_a_folder_with_a_very_long_path() {
+        let env = env();
+        let folder = env.dir.path().join("a".repeat(150)).join("b".repeat(150));
+        fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("scene.jpg");
+        fs::copy(source("scene.jpg"), &photo).unwrap();
+        assert!(facts(&photo).dhash.is_some());
+        let output = folder.join("out.jpg");
+        edit_to(&photo, &output, &Compiled::new(&env.preset, None)).unwrap();
+        assert_eq!(facts(&output).lume_mark.as_deref(), Some("lume:dark-aesthetic@v1"));
+    }
+
     #[test]
     fn says_why_a_photo_failed() {
         let io = |code| EditError::Io(io::Error::from_raw_os_error(code)).describe();
         // ERROR_DISK_FULL, ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
         assert_eq!([io(112), io(5), io(32)], ["Sem espaço em disco.", USED, USED]);
         assert_eq!(io(1), "Não foi possível editar esta foto.");
+        let read = |code| describe_read(&io::Error::from_raw_os_error(code));
+        // ERROR_FILE_NOT_FOUND and ERROR_ACCESS_DENIED.
+        assert_eq!(
+            [read(2), read(5)],
+            ["A foto não está mais na pasta.", "Sem permissão para ler esta foto."]
+        );
     }
 
     #[test]
