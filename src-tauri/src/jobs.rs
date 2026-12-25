@@ -19,6 +19,7 @@ use time::macros::format_description;
 use crate::color::Compiled;
 use crate::error::{AppError, AppResult};
 use crate::files::{tmp_path, write_atomic};
+use crate::folders::folder_key;
 use crate::manifest::{Manifest, ManifestEntry};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
 use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
@@ -221,7 +222,8 @@ impl Job {
 /// One run per folder at a time.
 #[derive(Default)]
 pub struct Jobs {
-    running: Mutex<HashMap<PathBuf, Arc<Job>>>,
+    /// By `folder_key`.
+    running: Mutex<HashMap<String, Arc<Job>>>,
 }
 
 /// What a run needs, besides what the person asked for.
@@ -235,13 +237,13 @@ pub struct Setup<'a> {
 /// Frees the folder when the run ends or fails to start.
 struct Reservation {
     jobs: Arc<Jobs>,
-    folder: PathBuf,
+    key: String,
     job: Arc<Job>,
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        self.jobs.running.lock().unwrap().remove(&self.folder);
+        self.jobs.running.lock().unwrap().remove(&self.key);
     }
 }
 
@@ -292,8 +294,9 @@ fn now() -> String {
 
 impl Jobs {
     fn reserve(self: &Arc<Self>, folder: &Path) -> AppResult<Reservation> {
+        let key = folder_key(folder);
         let mut running = self.running.lock().unwrap();
-        if running.contains_key(folder) {
+        if running.contains_key(&key) {
             let message = "Já existe uma aplicação em andamento nesta pasta.";
             return Err(AppError::new("busy", message));
         }
@@ -303,8 +306,8 @@ impl Jobs {
             total: AtomicUsize::new(0),
             canceled: AtomicBool::new(false),
         });
-        running.insert(folder.to_owned(), job.clone());
-        Ok(Reservation { jobs: self.clone(), folder: folder.to_owned(), job })
+        running.insert(key.clone(), job.clone());
+        Ok(Reservation { jobs: self.clone(), key, job })
     }
 
     /// Plans the run and starts it on its own threads. `scan` lists the photos of `folder`,
@@ -430,7 +433,7 @@ impl Jobs {
 
     /// The run in progress in a folder, if any.
     pub fn current(&self, folder: &Path) -> Option<RunningJob> {
-        self.running.lock().unwrap().get(folder).map(|job| RunningJob {
+        self.running.lock().unwrap().get(&folder_key(folder)).map(|job| RunningJob {
             id: job.id.clone(),
             done: job.done.load(Ordering::Relaxed),
             total: job.total.load(Ordering::Relaxed),
@@ -910,6 +913,9 @@ mod tests {
         let running = env.jobs.current(env.dir.path()).unwrap();
         assert_eq!((running.done, running.total), (0, 3));
         assert_eq!(env.refused(&env.everything()).unwrap_err().code, "busy");
+        let shouted = PathBuf::from(env.dir.path().to_str().unwrap().to_uppercase());
+        assert_eq!(env.jobs.reserve(&shouted).err().unwrap().code, "busy");
+        assert_eq!(env.jobs.current(&shouted).unwrap().id, running.id);
         drop(release);
         assert!(events.iter().any(|e| matches!(e, JobEvent::Done(_))));
         assert_eq!(env.jobs.current(env.dir.path()), None);

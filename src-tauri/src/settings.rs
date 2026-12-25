@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::files::write_atomic;
+use crate::folders::folder_key;
 
 const MAX_RECENT: usize = 8;
 
@@ -16,6 +17,11 @@ const MAX_RECENT: usize = 8;
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     recent_folders: Vec<String>,
+}
+
+fn remove(recent: &mut Vec<String>, folder: &str) {
+    let key = folder_key(Path::new(folder));
+    recent.retain(|f| folder_key(Path::new(f)) != key);
 }
 
 pub struct SettingsStore {
@@ -50,14 +56,14 @@ impl SettingsStore {
     /// Moves `folder` to the top of the recent list.
     pub fn add_recent(&self, folder: &str) -> io::Result<Vec<String>> {
         self.change(|recent| {
-            recent.retain(|f| f != folder);
+            remove(recent, folder);
             recent.insert(0, folder.to_owned());
             recent.truncate(MAX_RECENT);
         })
     }
 
     pub fn remove_recent(&self, folder: &str) -> io::Result<Vec<String>> {
-        self.change(|recent| recent.retain(|f| f != folder))
+        self.change(|recent| remove(recent, folder))
     }
 }
 
@@ -82,6 +88,18 @@ mod tests {
         );
         assert_eq!(SettingsStore::open(&data).recent(), ["/a", "/b"]);
         assert_eq!(store.remove_recent("/a").unwrap(), ["/b"]);
+    }
+
+    #[test]
+    fn counts_two_spellings_of_a_folder_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        // Both, as an earlier version could write them.
+        let text = r#"{"recentFolders":["C:\\Fotos","C:\\outra","c:\\fotos"]}"#;
+        fs::write(dir.path().join("settings.json"), text).unwrap();
+        let store = SettingsStore::open(dir.path());
+        assert_eq!(store.recent().len(), 3);
+        assert_eq!(store.add_recent(r"C:\FOTOS").unwrap(), [r"C:\FOTOS", r"C:\outra"]);
+        assert_eq!(store.remove_recent(r"C:\fotos").unwrap(), [r"C:\outra"]);
     }
 
     #[test]
