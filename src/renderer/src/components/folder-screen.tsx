@@ -308,6 +308,9 @@ export const FolderScreen = ({
           )}
         </div>
         {preset && <p className="text-ink-300 text-sm">{preset.description}</p>}
+        <p className="text-ink-300 text-sm">
+          As cópias editadas saem sem data, câmera, localização e autoria. As originais mantêm tudo.
+        </p>
 
         {job && job.total > 0 && (
           <div className="flex items-center gap-3">
