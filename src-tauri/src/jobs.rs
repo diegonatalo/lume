@@ -20,7 +20,8 @@ use crate::color::Compiled;
 use crate::error::{AppError, AppResult};
 use crate::files::{tmp_path, write_atomic};
 use crate::folders::folder_key;
-use crate::manifest::{Manifest, ManifestEntry};
+use crate::images::lume_mark;
+use crate::manifest::{Manifest, ManifestEntry, Pending};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
 use crate::plan::{Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name};
 use crate::presets::Preset;
@@ -277,7 +278,7 @@ enum Output {
     Taken,
 }
 
-fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
+fn inspect_output(dir: &Path, preset: &Preset) -> io::Result<Output> {
     match dir.metadata() {
         Ok(info) if !info.is_dir() => return Ok(Output::Taken),
         Ok(_) => {}
@@ -285,12 +286,16 @@ fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
         Err(e) => return Err(e),
     }
     let manifest = fs::read_to_string(dir.join(MANIFEST_NAME)).ok();
-    let Some(manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
+    let Some(mut manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
         return Ok(Output::Taken);
     };
-    if manifest.preset_id != preset_id {
+    if manifest.preset_id != preset.id {
         return Ok(Output::Taken);
     }
+    // What an interrupted run wrote and did not record. The rest was never written, or is a file
+    // someone else put there since.
+    let mark = Some(preset.mark());
+    manifest.pending.retain(|p| lume_mark(&dir.join(&p.output)) == mark);
     let mut files = file_names(dir)?;
     files.retain(|name| name != MANIFEST_NAME && !name.ends_with(TMP_SUFFIX));
     Ok(Output::Lume { manifest, files })
@@ -299,6 +304,14 @@ fn inspect_output(dir: &Path, preset_id: &str) -> io::Result<Output> {
 fn file_names(dir: &Path) -> io::Result<Vec<String>> {
     let files = fs::read_dir(dir)?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
     Ok(files.map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+}
+
+/// The files of a run that the manifest does not know yet.
+fn expected_outputs(manifest: &Manifest, tasks: &[Task]) -> Vec<Pending> {
+    let entries = manifest.entries.iter().map(|e| &e.source);
+    let known: HashSet<_> = entries.chain(manifest.pending.iter().map(|p| &p.source)).collect();
+    let new = tasks.iter().filter(|t| !known.contains(&t.source));
+    new.map(|t| Pending { source: t.source.clone(), output: t.output.clone() }).collect()
 }
 
 /// Removes `.tmp` leftovers of a run that was interrupted (app closed, crash).
@@ -377,7 +390,7 @@ impl Jobs {
         }
 
         let output_dir = folder.join(&output_name);
-        let (manifest, files) = match inspect_output(&output_dir, &preset.id)? {
+        let (manifest, files) = match inspect_output(&output_dir, preset)? {
             Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
             Output::Lume { manifest, files } => (Some(manifest), files),
             Output::Free => (None, vec![]),
@@ -407,16 +420,22 @@ impl Jobs {
 
         fs::create_dir_all(&output_dir).map_err(output_failed)?;
         remove_leftovers(&output_dir).map_err(output_failed)?;
-        let manifest = match manifest {
-            Some(manifest) => manifest,
-            // Claims the folder for Lume even if the run is canceled before the first photo.
-            None => {
-                let manifest = Manifest::empty(&preset.id);
-                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes())
-                    .map_err(output_failed)?;
-                manifest
+        // Saved before the first photo: it claims the folder for Lume, even if the run is canceled
+        // right away, and the files about to be written, even if the app is killed.
+        let new = manifest.is_none();
+        let mut manifest = manifest.unwrap_or_else(|| Manifest::empty(&preset.id));
+        let expected = expected_outputs(&manifest, &tasks);
+        if new || !expected.is_empty() {
+            manifest.pending.extend(expected);
+            let saved =
+                write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes());
+            match saved {
+                Err(e) if new => return Err(output_failed(e)),
+                // Another program has it open: the run saves it again after each photo.
+                Err(e) => eprintln!("[jobs] manifest write failed: {e}"),
+                Ok(()) => {}
             }
-        };
+        }
 
         let (job_id, total) = (reservation.job.id.clone(), tasks.len());
         reservation.job.total.store(total, Ordering::Relaxed);
@@ -528,6 +547,9 @@ impl Run {
                 self.finish(task, self.copy(task));
                 let _ = changed.send(());
             }
+            if self.forget_unwritten() {
+                let _ = changed.send(());
+            }
             drop(changed);
             let _ = manifest.join();
         });
@@ -602,6 +624,14 @@ impl Run {
             total: self.total,
             current: task.source.clone(),
         }));
+    }
+
+    /// Canceled or failed photos: a name with no file is free again. True if there were any.
+    fn forget_unwritten(&self) -> bool {
+        let pending = &mut self.state.lock().unwrap().manifest.pending;
+        let before = pending.len();
+        pending.retain(|p| self.output_dir.join(&p.output).exists());
+        pending.len() < before
     }
 
     fn save_manifest(&self) -> io::Result<()> {
@@ -990,10 +1020,54 @@ mod tests {
         let summary = env.apply_all();
         assert!(summary.canceled);
         assert_eq!(counts(&summary), [1, 0, 0, 0, 2]);
+        assert_eq!(env.manifest().pending, []);
         assert!(env.outputs().iter().all(|n| !n.ends_with(TMP_SUFFIX)));
 
         env.edit = Arc::new(edit_to);
         assert_eq!(counts(&env.apply_all()), [2, 0, 1, 0, 0]);
+    }
+
+    /// The state on disk if the app is killed after the photos are written and before the manifest
+    /// is: the one saved when the run started.
+    #[test]
+    fn makes_no_second_copy_after_the_app_is_killed() {
+        let mut env = env();
+        env.add("gradient.png", "gradient copy.png");
+        let started = Arc::new(Mutex::new(None));
+        let (first, path) = (started.clone(), env.out(MANIFEST_NAME));
+        env.edit = Arc::new(move |source, output, compiled| {
+            first.lock().unwrap().get_or_insert_with(|| fs::read(&path).unwrap());
+            edit_to(source, output, compiled)
+        });
+        env.apply_all();
+        let files = env.outputs();
+        assert_eq!(env.manifest().pending, []);
+        let killed = started.lock().unwrap().clone().unwrap();
+        fs::write(env.out(MANIFEST_NAME), &killed).unwrap();
+        assert_eq!((env.manifest().entries.len(), env.manifest().pending.len()), (0, 4));
+
+        // Not every photo at once, nor in the same order.
+        assert_eq!(
+            counts(&env.apply(&include(env.everything(), &["scene.jpg"])).2),
+            [1, 0, 0, 0, 0]
+        );
+        assert_eq!(counts(&env.apply_all()), [2, 1, 1, 0, 0]);
+        assert_eq!(env.outputs(), files);
+        assert_eq!((env.manifest().entries.len(), env.manifest().pending.len()), (4, 0));
+    }
+
+    #[test]
+    fn leaves_alone_a_file_put_in_the_place_of_one_never_written() {
+        let env = env();
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        let mut manifest = env.manifest();
+        manifest.pending =
+            vec![Pending { source: "tones.webp".into(), output: "tones.jpg".into() }];
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+        fs::copy(source("scene.jpg"), env.out("tones.jpg")).unwrap();
+        env.apply_all();
+        assert_eq!(fs::read(env.out("tones.jpg")).unwrap(), fs::read(source("scene.jpg")).unwrap());
+        assert!(env.entries().contains(&"tones.webp > tones-2.jpg".into()));
     }
 
     #[test]

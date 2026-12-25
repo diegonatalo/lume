@@ -70,6 +70,11 @@ pub struct Facts {
     pub pixels: u64,
 }
 
+/// The Lume mark in the metadata of a file, if it has one.
+pub fn lume_mark(path: &Path) -> Option<String> {
+    session(|| Photo::open(path).ok()?.exif().and_then(find_lume_mark))
+}
+
 pub fn facts(path: &Path) -> Facts {
     session(|| {
         let Ok(photo) = Photo::open(path) else { return Facts::default() };
