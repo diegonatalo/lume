@@ -124,6 +124,8 @@ fn main() {
             commands::folder_reveal,
             commands::folder_launch,
             commands::folder_close,
+            commands::previews_usage,
+            commands::previews_clear,
             commands::job_start,
             commands::job_cancel,
         ])

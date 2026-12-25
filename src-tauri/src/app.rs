@@ -191,6 +191,16 @@ impl Lume {
         if folder.is_dir() { Ok(folder) } else { Err(reveal_failed()) }
     }
 
+    /// Bytes of the previews on disk.
+    pub fn previews_usage(&self) -> AppResult<u64> {
+        Ok(self.previews.usage()?)
+    }
+
+    /// Removes the previews, and only them. Gives the bytes left.
+    pub fn clear_previews(&self) -> AppResult<u64> {
+        Ok(self.previews.clear()?)
+    }
+
     pub fn start_job(self: &Arc<Self>, request: &JobRequest) -> AppResult<JobStart> {
         let folder = self.access.authorize(&self.settings, &request.folder)?;
         let preset = self.presets.find(&request.preset_id)?;
@@ -381,6 +391,24 @@ mod tests {
         fs::write(env.folder().join("broken.jpg"), "x").unwrap();
         env.app.open(&env.path()).unwrap();
         assert_eq!(image(format!("/thumb/{}", crate::files::sha256(b"x"))), Err(422));
+    }
+
+    #[test]
+    fn clears_the_previews_and_nothing_else_of_the_profile() {
+        let env = Env::new();
+        env.app.open_picked(&env.folder()).unwrap();
+        let hash = crate::files::hash_file(&source("scene.jpg")).unwrap();
+        env.app.image(&format!("/thumb/{hash}")).unwrap();
+        let profile = env.dir.path().join("profile");
+        fs::create_dir_all(profile.join("presets")).unwrap();
+        fs::write(profile.join("presets").join("mine.json"), "{}").unwrap();
+        assert!(env.app.previews_usage().unwrap() > 0);
+        assert_eq!(env.app.clear_previews().unwrap(), 0);
+        assert_eq!(fs::read_dir(profile.join("cache")).unwrap().count(), 0);
+        assert!(profile.join("presets").join("mine.json").exists());
+        assert!(profile.join("settings.json").exists());
+        assert!(env.folder().join("a.jpg").exists());
+        assert!(env.app.image(&format!("/thumb/{hash}")).is_ok());
     }
 
     #[test]

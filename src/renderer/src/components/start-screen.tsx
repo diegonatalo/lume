@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FolderView, RecentFolder } from '../../../shared/ipc'
 import { call, messageOf } from '../lib/api'
 import { openFolder, pickFolder } from '../lib/folders'
+import { sizeText } from '../lib/summary'
 import { Button } from './button'
 
 type Props = {
@@ -12,6 +13,8 @@ type Props = {
 
 export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Element => {
   const [recent, setRecent] = useState<RecentFolder[]>([])
+  /** Bytes of the thumbnails and previews on disk. */
+  const [previews, setPreviews] = useState(0)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -19,6 +22,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
   useEffect(() => {
     document.title = 'Lume'
     call('folder_recent').then(setRecent, () => setRecent([]))
+    call('previews_usage').then(setPreviews, () => setPreviews(0))
   }, [])
 
   const open = async (load: () => Promise<FolderView | null>): Promise<void> => {
@@ -42,6 +46,19 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
     try {
       setRecent(await call('folder_forget', { path }))
       document.getElementById('pick-folder')?.focus()
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  const clearPreviews = async (): Promise<void> => {
+    setError('')
+    try {
+      const left = await call('previews_clear')
+      setPreviews(left)
+      setStatus(left > 0 ? 'Algumas prévias estão em uso e ficaram.' : 'Prévias apagadas.')
+      // The button is gone.
+      if (left === 0) document.getElementById('pick-folder')?.focus()
     } catch (e) {
       setError(messageOf(e))
     }
@@ -104,6 +121,16 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {previews > 0 && (
+        <section aria-label="Prévias guardadas" className="flex flex-wrap items-center gap-4">
+          <p className="text-ink-300 min-w-0 flex-1 text-sm">
+            As prévias guardadas ocupam {sizeText(previews)} neste computador. O Lume as refaz
+            quando precisa: limpar não mexe nas fotos nem nos presets.
+          </p>
+          <Button onClick={clearPreviews}>Limpar prévias</Button>
         </section>
       )}
     </main>
