@@ -17,8 +17,9 @@ src-tauri/
     vips.rs     leitura e gravação de imagens (libvips)
   capabilities/ o que a janela tem permissão de chamar
   fixtures/     fotos sintéticas e as referências do dark.py
+  licenses/     licenças das bibliotecas que vão no instalador
   installer.nsh menu de contexto e troca da versão em Electron
 e2e/            testes de ponta a ponta (Playwright no WebView2)
-scripts/        fotos sintéticas, ícones e verificação do instalador
+scripts/        fotos sintéticas, ícones, licenças e verificação do instalador
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```
