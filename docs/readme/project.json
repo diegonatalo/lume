@@ -107,6 +107,8 @@
       "desc": "Cada foto é gravada num .tmp e renomeada no fim; fechar o app no meio não deixa arquivo pela metade."
     }
   ],
-  "credits": [],
+  "credits": [
+    "Imagens pela [libvips](https://www.libvips.org), sob a LGPL 3.0 ou posterior. Ela e as outras bibliotecas do app têm licença própria, reunida em [THIRD-PARTY.txt](src-tauri/licenses/THIRD-PARTY.txt), que vai junto no instalador."
+  ],
   "footer": "Feito com 💛 para editar o feed sem abrir um editor de fotos."
 }

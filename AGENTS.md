@@ -9,7 +9,8 @@ App desktop para Windows (Tauri 2) que aplica presets de foto a uma pasta inteir
 ## Stack
 
 - Tauri 2 com Rust no app; React, TypeScript e Tailwind 4 na interface, com Vite. O Rust cuida de arquivos, pastas, presets e imagens; o TypeScript, da interface e da prévia ao vivo.
-- Imagens pela libvips, chamada direto do Rust (`src-tauri/src/vips.rs`). A DLL vem do pacote npm `@img/sharp-libvips-win32-x64` (LGPL, licença em `src-tauri/licenses/`) e vai ao lado do executável.
+- Imagens pela libvips, chamada direto do Rust (`src-tauri/src/vips.rs`). A DLL vem do pacote npm `@img/sharp-libvips-win32-x64` (LGPL) e vai ao lado do executável.
+- Licenças: `scripts/notices.mts` junta em `src-tauri/licenses/THIRD-PARTY.txt` a versão e a licença de tudo o que vai no app; o `pnpm build:win` o refaz. Biblioteca nova na página entra em `PAGE`; na libvips, em `LIBVIPS`, com o texto em `src-tauri/licenses/libvips/`.
 - `sharp` é só ferramenta de teste e de ícones: nunca entra no app.
 - Testes: `cargo test`, Vitest e Playwright (pela porta de depuração do WebView2).
 - Gerenciador de pacotes: pnpm. Dependência nova: `pnpm add <pacote>` ou `cargo add <crate>`; não escreva versões à mão. Prefira bibliotecas open source sem serviço externo: o app funciona offline e nada sai do computador.

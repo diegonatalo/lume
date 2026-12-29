@@ -41,6 +41,14 @@ if ($Previous) {
 Invoke-Setup $setup '/S'
 $exe = "$installDir\lume.exe"
 Assert (Test-Path $exe) 'the app is installed for the user'
+$notices = Get-Content "$installDir\licenses\THIRD-PARTY.txt" -Raw
+$versions = Get-Content "$PSScriptRoot/../node_modules/@img/sharp-libvips-win32-x64/versions.json" -Raw | ConvertFrom-Json
+foreach ($library in $versions.PSObject.Properties) {
+  Assert ($notices.Contains("- $($library.Name) $($library.Value) (")) "the notices list $($library.Name) $($library.Value)"
+}
+foreach ($text in 'GNU LESSER GENERAL PUBLIC LICENSE', 'GNU GENERAL PUBLIC LICENSE', 'Libraries inside lume.exe') {
+  Assert ($notices.Contains($text)) "the notices have: $text"
+}
 Assert (-not (Test-Path $oldDir)) 'nothing of the Electron version is left'
 $entries = Get-Entry
 Assert ($entries.Count -eq 1) 'there is one Lume in the list of apps'

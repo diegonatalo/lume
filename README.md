@@ -88,6 +88,7 @@ pnpm dev        # abre o app com recarga automática
 | `pnpm test:watch` | Roda os testes da interface a cada mudança |
 | `pnpm test:rust` | Roda os testes do Rust |
 | `pnpm test:e2e` | Compila e roda os testes de ponta a ponta (Playwright) |
+| `pnpm notices` | Refaz o arquivo de licenças das bibliotecas (o `pnpm build:win` já faz isso) |
 | `pnpm icons` | Gera os ícones a partir de `src-tauri/icons/icon.svg` |
 
 ### Instalar
@@ -148,9 +149,10 @@ src-tauri/
     vips.rs     leitura e gravação de imagens (libvips)
   capabilities/ o que a janela tem permissão de chamar
   fixtures/     fotos sintéticas e as referências do dark.py
+  licenses/     licenças das bibliotecas que vão no instalador
   installer.nsh menu de contexto e troca da versão em Electron
 e2e/            testes de ponta a ponta (Playwright no WebView2)
-scripts/        fotos sintéticas, ícones e verificação do instalador
+scripts/        fotos sintéticas, ícones, licenças e verificação do instalador
 docs/readme/    textos deste README (gerado pelo readme-kit)
 ```
 
@@ -159,12 +161,13 @@ docs/readme/    textos deste README (gerado pelo readme-kit)
 ## Próximos passos
 
 - [ ] Assinar o instalador do Windows, para o SmartScreen não avisar.
-- [ ] Publicar os instaladores nas Releases a cada versão (hoje ficam como artefato do CI).
+- [ ] Publicar os instaladores nas Releases automaticamente a cada versão (hoje é à mão).
 - [ ] "Abrir no Lume" no menu de contexto novo do Windows 11, sem passar por "Mostrar mais opções".
 - [ ] Prévia do editor em tela cheia, com zoom em 100%.
 
 ## Créditos e licença
 
+- Imagens pela [libvips](https://www.libvips.org), sob a LGPL 3.0 ou posterior. Ela e as outras bibliotecas do app têm licença própria, reunida em [THIRD-PARTY.txt](src-tauri/licenses/THIRD-PARTY.txt), que vai junto no instalador.
 - Distribuído sob a licença **MIT**. Veja o arquivo [LICENSE](LICENSE).
 
 <br />

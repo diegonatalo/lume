@@ -37,7 +37,7 @@
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": {
       "../node_modules/@img/sharp-libvips-win32-x64/lib/libvips-42.dll": "libvips-42.dll",
-      "licenses/libvips.txt": "licenses/libvips.txt"
+      "licenses/THIRD-PARTY.txt": "licenses/THIRD-PARTY.txt"
     },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },

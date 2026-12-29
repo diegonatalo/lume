@@ -25,6 +25,7 @@ pnpm dev        # abre o app com recarga automática
 | `pnpm test:watch` | Roda os testes da interface a cada mudança |
 | `pnpm test:rust` | Roda os testes do Rust |
 | `pnpm test:e2e` | Compila e roda os testes de ponta a ponta (Playwright) |
+| `pnpm notices` | Refaz o arquivo de licenças das bibliotecas (o `pnpm build:win` já faz isso) |
 | `pnpm icons` | Gera os ícones a partir de `src-tauri/icons/icon.svg` |
 
 ### Instalar
