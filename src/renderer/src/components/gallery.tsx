@@ -44,7 +44,12 @@ export const Gallery = ({ photos, selection, onSelect, onCompare }: Props): Reac
   useEffect(() => virtualizer.measure(), [rowHeight, virtualizer])
 
   return (
-    <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 pb-6" data-testid="gallery">
+    // In a low window the page scrolls down to it, instead of leaving it with no height.
+    <div
+      ref={scrollRef}
+      className="min-h-[min(18rem,100vh)] flex-1 overflow-y-auto px-6 pb-6"
+      data-testid="gallery"
+    >
       <div
         role="list"
         aria-label="Fotos da pasta"

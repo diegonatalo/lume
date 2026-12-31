@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { expectNoA11yViolations } from './axe'
+import { expectNoA11yViolations, expectNoHorizontalScroll } from './axe'
 import { answerDialogs, expect, folderName, launchApp, SOURCES, test } from './fixtures'
 
 const card = (page: Page, name: string): Locator =>
@@ -184,4 +184,29 @@ test('marks the photo it cannot read in the gallery', async ({ app, page, photoD
   await expect(card(page, 'quebrada.jpg').getByText('Não foi possível ler')).toBeVisible()
   await expect(page.getByText('Não foi possível ler')).toHaveCount(1)
   await expectNoA11yViolations(page)
+})
+
+test('the photos stay within reach in a small window at 200%', async ({ app, page, photoDir }) => {
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  const session = await page.context().newCDPSession(page)
+  // The smallest window, without and with the largest zoom.
+  for (const [width, height] of [
+    [640, 480],
+    [320, 240]
+  ]) {
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height)
+    const gallery = (await page.getByTestId('gallery').boundingBox())!
+    expect(gallery.height).toBeGreaterThanOrEqual(Math.min(288, height))
+    await expectNoHorizontalScroll(page)
+    const photo = page.getByRole('checkbox', { name: 'Incluir gradient.png' })
+    await photo.click()
+    await expect(photo).toBeInViewport()
+  }
 })
