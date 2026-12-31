@@ -6,6 +6,9 @@
   "permissions": [
     "allow-events-subscribe",
     "allow-window-zoom",
+    "allow-window-unsaved",
+    "allow-window-close-asked",
+    "allow-window-close",
     "allow-presets-list",
     "allow-presets-save",
     "allow-presets-delete",

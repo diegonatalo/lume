@@ -24,7 +24,14 @@ export type JobRequest = {
 export type JobStartResult =
   | { kind: 'started'; jobId: string; outputName: string; total: number; skipped: number }
   /** The output folder holds results of another version of the preset. */
-  | { kind: 'preset-changed'; previousVersions: number[]; newFolderName: string }
+  | {
+      kind: 'preset-changed'
+      /** With the current one when only the adjustments differ (a preset made again). */
+      previousVersions: number[]
+      newFolderName: string
+      /** How many of those results are of photos left out of this run. */
+      leftOut: number
+    }
   /** These edits were made from other originals than the ones now under the same names. */
   | { kind: 'originals-changed'; outputs: string[] }
   /** A folder with that name exists and was not made by Lume (or belongs to another preset). */

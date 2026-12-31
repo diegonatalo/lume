@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobRequest, JobStartResult, JobSummary } from '../../../shared/jobs'
@@ -6,12 +6,12 @@ import { call, messageOf } from '../lib/api'
 import { on } from '../lib/events'
 import { toFolderView } from '../lib/folders'
 import {
-  defaultSelection,
+  choose,
   describeFolderChange,
-  mergeSelection,
   selectedEdited,
   selectedInOrder,
-  toggle
+  selectionOf,
+  type Choices
 } from '../lib/selection'
 import { countLabel, summaryText, unreadableText } from '../lib/summary'
 import { Button } from './button'
@@ -29,6 +29,10 @@ type Props = {
   onPresetsChanged: () => Promise<PresetInfo[]>
   /** The preset editor has, or no longer has, changes that closing it would throw away. */
   onUnsavedChange: (unsaved: boolean) => void
+  /** Why what another launch asked for could not be opened. */
+  launchError?: string
+  /** The person moved on: that error is over. */
+  onClearLaunchError?: () => void
   onClose: () => void
 }
 
@@ -52,13 +56,16 @@ export const FolderScreen = ({
   finishedJobs,
   onPresetsChanged,
   onUnsavedChange,
+  launchError = '',
+  onClearLaunchError,
   onClose
 }: Props): React.JSX.Element => {
   // The folder is watched: the list follows photos added or removed on disk.
   const [photos, setPhotos] = useState(folder.photos)
   const photosRef = useRef(photos)
   const [unreadable, setUnreadable] = useState(folder.unreadable)
-  const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
+  const [choices, setChoices] = useState<Choices>(new Map())
+  const selection = useMemo(() => selectionOf(photos, choices), [photos, choices])
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
   const [job, setJob] = useState(folder.job)
@@ -104,7 +111,6 @@ export const FolderScreen = ({
       photosRef.current = view.photos
       setPhotos(view.photos)
       setUnreadable(view.unreadable)
-      setSelection((selected) => mergeSelection(before, selected, view.photos))
       const change = describeFolderChange(before, view.photos, view.unreadable)
       if (change) setStatus(change)
     })
@@ -127,10 +133,15 @@ export const FolderScreen = ({
     }
   }, [finish, finishedJobs])
 
+  const clearErrors = (): void => {
+    setError('')
+    onClearLaunchError?.()
+  }
+
   const start = async (answers: Answers = {}): Promise<void> => {
     if (busy) return
     setDialog(null)
-    setError('')
+    clearErrors()
     const include = selectedInOrder(photos, selection)
     if (include.length === 0) {
       setError('Selecione ao menos uma foto.')
@@ -176,6 +187,7 @@ export const FolderScreen = ({
 
   const cancel = async (): Promise<void> => {
     if (!job) return
+    clearErrors()
     setStatus('Cancelando… as fotos em andamento terminam primeiro.')
     try {
       await call('job_cancel', { jobId: job.id })
@@ -186,6 +198,7 @@ export const FolderScreen = ({
 
   const reveal = async (): Promise<void> => {
     if (!summary) return
+    clearErrors()
     try {
       await call('folder_reveal', { path: folder.path, subfolder: summary.outputName })
     } catch (e) {
@@ -194,7 +207,7 @@ export const FolderScreen = ({
   }
 
   const importCube = async (): Promise<void> => {
-    setError('')
+    clearErrors()
     try {
       const imported = await call('presets_import_cube')
       if (!imported) return
@@ -206,7 +219,14 @@ export const FolderScreen = ({
     }
   }
 
+  const openEditor = (): void => {
+    if (!preset) return
+    clearErrors()
+    setEditing(true)
+  }
+
   const closeEditor = (message?: string): void => {
+    onClearLaunchError?.()
     setEditing(false)
     if (message) setStatus(message)
   }
@@ -218,7 +238,13 @@ export const FolderScreen = ({
     wasEditing.current = editing
   }, [editing])
 
-  const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
+  const onSelect = useCallback(
+    (name: string, selected: boolean) => setChoices((c) => choose(c, [name], selected)),
+    []
+  )
+  // Also the ones that cannot be read now and may come back.
+  const selectAll = (selected: boolean): void =>
+    setChoices((c) => choose(c, [...photos.map((p) => p.name), ...unreadable], selected))
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
   const edited = selectedEdited(photos, selection)
 
@@ -229,6 +255,7 @@ export const FolderScreen = ({
         photos={photos}
         initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
         onUnsavedChange={onUnsavedChange}
+        launchError={launchError}
         onClose={() => closeEditor()}
         onSaved={async (saved) => {
           await onPresetsChanged()
@@ -294,14 +321,12 @@ export const FolderScreen = ({
               )}
             </select>
           </label>
-          <Button ref={editButton} onClick={() => preset && setEditing(true)}>
+          <Button ref={editButton} onClick={openEditor}>
             Editar preset
           </Button>
           <Button onClick={importCube}>Importar .cube</Button>
-          <Button onClick={() => setSelection(new Set(photos.map((p) => p.name)))}>
-            Marcar todas
-          </Button>
-          <Button onClick={() => setSelection(new Set())}>Desmarcar todas</Button>
+          <Button onClick={() => selectAll(true)}>Marcar todas</Button>
+          <Button onClick={() => selectAll(false)}>Desmarcar todas</Button>
           <Button ref={applyButton} variant="primary" aria-disabled={busy} onClick={() => start()}>
             {busy ? 'Aplicando…' : 'Aplicar'}
           </Button>
@@ -355,7 +380,7 @@ export const FolderScreen = ({
           </details>
         )}
         <div role="alert" className="text-sm text-red-300">
-          {error}
+          {launchError || error}
         </div>
         {summary && (
           <div className="flex flex-wrap items-center gap-3">
@@ -382,7 +407,7 @@ export const FolderScreen = ({
           (não nas subpastas).
         </p>
       ) : (
-        <Gallery photos={photos} selection={selection} onToggle={onToggle} onCompare={onCompare} />
+        <Gallery photos={photos} selection={selection} onSelect={onSelect} onCompare={onCompare} />
       )}
 
       {dialog?.kind === 'compare' && preset && (
@@ -394,6 +419,8 @@ export const FolderScreen = ({
           currentVersion={preset.version}
           previousVersions={dialog.result.previousVersions}
           newFolderName={dialog.result.newFolderName}
+          included={selection.size}
+          leftOut={dialog.result.leftOut}
           onRedoAll={() => start({ choice: 'redo-all', outputName: dialog.outputName })}
           onNewFolder={() => start({ choice: 'new-folder' })}
           onClose={() => setDialog(null)}

@@ -55,7 +55,7 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 | **Prévia** | O editor compila a LUT na própria interface a cada mudança e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento das fotos gravadas. |
 | **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. Uma edição feita de outra original só é substituída se a pessoa escolher; a outra opção grava `foto-2.jpg` e deixa a antiga como está. |
 | **Editar** | Uma thread por núcleo (menos um), ou menos se as fotos forem grandes demais para a memória livre, lê a foto com a libvips (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
-| **Gravar** | O app renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. |
+| **Gravar** | O app renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. Fechar a janela no meio de uma aplicação, ou com um preset não salvo, pede confirmação. |
 | **Segurança** | A interface não toca em arquivos: só chama os comandos declarados, com entrada validada no Rust; caminhos só valem em pastas que a pessoa escolheu; imagens chegam por `http://lume.localhost/<tipo>/<hash>`. |
 | **Instalar** | O instalador NSIS é por usuário, remove a versão antiga em Electron e grava em `HKCU\Software\Classes` o verbo **Abrir no Lume** para pastas. Uma segunda execução entrega a pasta à janela já aberta (uma instância por perfil). |
 
@@ -112,12 +112,12 @@ A interface usa [Vitest](https://vitest.dev); o app, os testes do próprio Rust.
 - **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
 - **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
 - **Mesma cor dos dois lados:** a prévia (TypeScript) e as fotos gravadas (Rust) são comparadas com os mesmos resultados de referência.
-- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias e a validação dos comandos.
+- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias, a confirmação ao fechar a janela e a validação dos comandos.
 - **Instalador:** as chaves do menu de contexto em `src-tauri/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.
 
-Os testes de ponta a ponta (Playwright, em `e2e/`) controlam a janela do app compilado, com um perfil descartável numa pasta de fixtures (com uma duplicata, uma colisão de nome e uma foto já editada): aplicam o preset, aplicam de novo e conferem que nada foi refeito, abrem o antes e depois, pedem outro nome quando a pasta já existe, lembram a pasta recente, editam e salvam presets (com a prévia em WebGL2 comparada à foto gravada), importam um `.cube`, acompanham fotos que entram e saem da pasta, abrem a pasta recebida na linha de comando (inclusive o comando exato do menu de contexto) e passam o [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA) em cada tela.
+Os testes de ponta a ponta (Playwright, em `e2e/`) controlam a janela do app compilado, com um perfil descartável numa pasta de fixtures (com uma duplicata, uma colisão de nome e uma foto já editada): aplicam o preset, aplicam de novo e conferem que nada foi refeito, abrem o antes e depois, pedem outro nome quando a pasta já existe, lembram a pasta recente, editam e salvam presets (com a prévia em WebGL2 comparada à foto gravada), importam um `.cube`, acompanham fotos que entram e saem da pasta, fecham a janela, abrem a pasta recebida na linha de comando (inclusive o comando exato do menu de contexto) e passam o [axe](https://github.com/dequelabs/axe-core) (WCAG 2.1, níveis A e AA) em cada tela.
 
 ```bash
 pnpm test:e2e

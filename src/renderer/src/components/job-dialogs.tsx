@@ -8,33 +8,58 @@ type PresetChangedProps = {
   currentVersion: number
   previousVersions: number[]
   newFolderName: string
+  /** Photos marked now. */
+  included: number
+  /** Photos of the output folder that redoing leaves as they are, because they are not marked. */
+  leftOut: number
   onRedoAll: () => void
   onNewFolder: () => void
   onClose: () => void
 }
+
+/** What the output folder holds. The version is the same for a preset deleted and made again. */
+const madeBefore = (presetName: string, previous: number[], current: number): string => {
+  const others = previous.filter((v) => v !== current).map((v) => `v${v}`)
+  if (others.length === 0) return `fotos feitas com outros ajustes do ${presetName}`
+  const more = previous.includes(current) ? ' e com outros ajustes desta versão' : ''
+  return `fotos feitas com o ${presetName} ${others.join(', ')}${more}, e a versão atual é a v${current}`
+}
+
+const leftOutText = (count: number): string =>
+  count === 1
+    ? '1 foto da pasta de saída não está marcada: se você refizer, ela fica como está.'
+    : `${count} fotos da pasta de saída não estão marcadas: se você refizer, elas ficam como estão.`
 
 export const PresetChangedDialog = ({
   presetName,
   currentVersion,
   previousVersions,
   newFolderName,
+  included,
+  leftOut,
   onRedoAll,
   onNewFolder,
   onClose
 }: PresetChangedProps): React.JSX.Element => {
   const first = useRef<HTMLButtonElement>(null)
-  const versions = previousVersions.map((v) => `v${v}`).join(', ')
   return (
     <Modal title="O preset mudou" onClose={onClose} initialFocus={first}>
       <p className="text-ink-300">
-        A pasta de saída tem fotos feitas com o {presetName} {versions}, e a versão atual é a v
-        {currentVersion}. Nada será sobrescrito sem a sua escolha.
+        A pasta de saída tem {madeBefore(presetName, previousVersions, currentVersion)}. Nada será
+        sobrescrito sem a sua escolha.
       </p>
+      {leftOut > 0 && <p className="text-ink-300 mt-3">{leftOutText(leftOut)}</p>}
       <div className="mt-5 flex flex-col gap-2">
         <Button ref={first} variant="primary" onClick={onNewFolder}>
           Salvar numa pasta nova ({newFolderName})
         </Button>
-        <Button onClick={onRedoAll}>Refazer todas na mesma pasta</Button>
+        <Button onClick={onRedoAll}>
+          {leftOut === 0
+            ? 'Refazer todas na mesma pasta'
+            : included === 1
+              ? 'Refazer só a marcada na mesma pasta'
+              : `Refazer só as ${included} marcadas na mesma pasta`}
+        </Button>
         <Button variant="ghost" onClick={onClose}>
           Cancelar
         </Button>

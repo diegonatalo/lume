@@ -5,6 +5,9 @@ use std::path::PathBuf;
 const COMMANDS: &[&str] = &[
     "events_subscribe",
     "window_zoom",
+    "window_unsaved",
+    "window_close_asked",
+    "window_close",
     "presets_list",
     "presets_save",
     "presets_delete",

@@ -1,5 +1,6 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import type { Page } from '@playwright/test'
 import { expectNoA11yViolations } from './axe'
 import { answerDialogs, expect, test } from './fixtures'
@@ -131,4 +132,67 @@ test('saves a preset, asks when its version changes, and deletes it', async ({
   await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('dark-aesthetic')
   // The photos edited with it stay.
   expect(readdirSync(join(photoDir, 'meu-escuro'))).toContain('scene.jpg')
+
+  // Made again under the same name, it is version 1 once more, with other adjustments.
+  await openEditor(page)
+  await page.getByRole('slider', { name: 'Intensidade' }).fill('0.5')
+  await page.getByRole('textbox', { name: 'Nome do preset' }).fill('Meu escuro')
+  await page.getByRole('button', { name: 'Salvar como novo preset' }).click()
+  await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('meu-escuro')
+  await page.getByRole('checkbox', { name: 'Incluir tones.webp' }).uncheck()
+  await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
+  await expect(dialog).toContainText('fotos feitas com outros ajustes do Meu escuro')
+  await expect(dialog).toContainText('1 foto da pasta de saída não está marcada')
+  await expect(
+    dialog.getByRole('button', { name: 'Refazer só as 3 marcadas na mesma pasta' })
+  ).toBeVisible()
+  await dialog.getByRole('button', { name: 'Salvar numa pasta nova (meu-escuro-v1)' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Pronto' })).toHaveText(
+    'Pronto: 3 fotos editadas.'
+  )
+  expect(readdirSync(join(photoDir, 'meu-escuro-v1'))).toContain('scene.jpg')
+})
+
+test('asks before the window closes with changes that were not saved', async ({
+  app,
+  page,
+  photoDir
+}) => {
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await openEditor(page)
+  await page.getByRole('slider', { name: 'Contraste' }).fill('0.3')
+
+  app.closeWindow()
+  const dialog = page.getByRole('dialog', { name: 'Fechar o Lume?' })
+  await expect(dialog).toContainText('As mudanças neste preset ainda não foram salvas.')
+  await expectNoA11yViolations(page)
+  await dialog.getByRole('button', { name: 'Continuar no Lume' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('slider', { name: 'Contraste' })).toHaveValue('0.3')
+
+  app.closeWindow()
+  await dialog.getByRole('button', { name: 'Descartar e fechar' }).click()
+  await expect.poll(app.exitCode).toBe(0)
+})
+
+test('closes on the second try when the page is stuck', async ({ app, page, photoDir }) => {
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await openEditor(page)
+  await page.getByRole('slider', { name: 'Contraste' }).fill('0.3')
+  // The page tells the app about the changes before it gets stuck.
+  await setTimeout(500)
+  page
+    .evaluate(() => {
+      for (;;);
+    })
+    .catch(() => {})
+
+  await setTimeout(500)
+  app.closeWindow()
+  await setTimeout(2500)
+  expect(app.exitCode()).toBeNull()
+  app.closeWindow()
+  await expect.poll(app.exitCode, { timeout: 20_000 }).toBe(0)
 })

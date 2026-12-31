@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import { cn } from '../lib/cn'
 import { thumbUrl } from '../lib/images'
@@ -8,7 +8,7 @@ type Props = {
   selected: boolean
   position: number
   total: number
-  onToggle: (name: string) => void
+  onSelect: (name: string, selected: boolean) => void
   onCompare: (photo: GalleryPhoto) => void
 }
 
@@ -17,10 +17,12 @@ export const PhotoCard = memo(function PhotoCard({
   selected,
   position,
   total,
-  onToggle,
+  onSelect,
   onCompare
 }: Props): React.JSX.Element {
   const id = `photo-${position}`
+  /** The content whose thumbnail failed: another one under the same name gets its own try. */
+  const [unreadable, setUnreadable] = useState<string | null>(null)
   return (
     <div
       role="listitem"
@@ -43,6 +45,7 @@ export const PhotoCard = memo(function PhotoCard({
           loading="lazy"
           decoding="async"
           draggable={false}
+          onError={() => setUnreadable(photo.hash)}
           className={cn('h-full w-full object-cover', !selected && 'opacity-50')}
         />
       </button>
@@ -52,7 +55,7 @@ export const PhotoCard = memo(function PhotoCard({
             id={id}
             type="checkbox"
             checked={selected}
-            onChange={() => onToggle(photo.name)}
+            onChange={(event) => onSelect(photo.name, event.target.checked)}
             className="accent-glow-400 size-4 shrink-0"
           />
           <span className="sr-only">Incluir </span>
@@ -61,6 +64,11 @@ export const PhotoCard = memo(function PhotoCard({
           </span>
         </label>
         <div className="flex flex-wrap gap-1">
+          {unreadable === photo.hash && (
+            <span className="rounded bg-red-900 px-1.5 py-0.5 text-xs text-red-100">
+              Não foi possível ler
+            </span>
+          )}
           {photo.duplicateOf && (
             <span
               className="bg-ink-700 text-ink-100 rounded px-1.5 py-0.5 text-xs"

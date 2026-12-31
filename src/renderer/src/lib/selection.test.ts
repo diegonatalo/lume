@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { GalleryPhoto } from '../../../shared/gallery'
+import { analyzeGallery, type GalleryPhoto } from '../../../shared/gallery'
 import {
-  defaultSelection,
+  choose,
   describeFolderChange,
-  mergeSelection,
   selectedEdited,
   selectedInOrder,
-  toggle
+  selectionOf,
+  type Choices
 } from './selection'
 
 const photo = (name: string, extra: Partial<GalleryPhoto> = {}): GalleryPhoto => ({
@@ -27,17 +27,19 @@ const photos = [
   photo('c.jpg', { lumeMark: 'lume:dark-aesthetic@v1', includedByDefault: false })
 ]
 
+const untouched: Choices = new Map()
+
 describe('selection', () => {
   it('starts with the default photos', () => {
-    expect([...defaultSelection(photos)]).toEqual(['a.jpg'])
+    expect([...selectionOf(photos, untouched)]).toEqual(['a.jpg'])
   })
 
-  it('toggles without changing the original set', () => {
-    const start = defaultSelection(photos)
-    const next = toggle(start, 'c.jpg')
-    expect([...start]).toEqual(['a.jpg'])
-    expect(selectedInOrder(photos, next)).toEqual(['a.jpg', 'c.jpg'])
-    expect(selectedInOrder(photos, toggle(next, 'a.jpg'))).toEqual(['c.jpg'])
+  it('follows what the person chose, without changing the earlier choices', () => {
+    const marked = choose(untouched, ['c.jpg'], true)
+    expect(untouched.size).toBe(0)
+    expect(selectedInOrder(photos, selectionOf(photos, marked))).toEqual(['a.jpg', 'c.jpg'])
+    const unmarked = choose(marked, ['a.jpg'], false)
+    expect(selectedInOrder(photos, selectionOf(photos, unmarked))).toEqual(['c.jpg'])
   })
 
   it('counts selected photos already edited by Lume', () => {
@@ -46,18 +48,36 @@ describe('selection', () => {
   })
 })
 
-describe('mergeSelection', () => {
+describe('the selection after the folder changed on disk', () => {
+  /** Photos given as [name, content]: the same content is an exact duplicate. */
+  const folder = (...files: [name: string, content: string][]): GalleryPhoto[] =>
+    analyzeGallery(files.map(([name, content]) => photo(name, { hash: content.repeat(64) })))
+
   it('keeps choices, adds new photos by default and drops removed ones', () => {
-    const before = [photo('a.jpg'), photo('b.jpg'), photo('c.jpg')]
+    const choices = choose(untouched, ['a.jpg'], false)
     const after = [
       photo('a.jpg'),
       photo('c.jpg'),
       photo('d.jpg'),
       photo('e.jpg', { includedByDefault: false })
     ]
-    // The person left a.jpg out and kept c.jpg.
-    const merged = mergeSelection(before, new Set(['b.jpg', 'c.jpg']), after)
-    expect([...merged]).toEqual(['c.jpg', 'd.jpg'])
+    expect([...selectionOf(after, choices)]).toEqual(['c.jpg', 'd.jpg'])
+  })
+
+  it('selects a copy left alone when the first of its group is removed', () => {
+    const before = folder(['a.jpg', '1'], ['b.jpg', '1'], ['c.jpg', '2'])
+    expect([...selectionOf(before, untouched)]).toEqual(['a.jpg', 'c.jpg'])
+    const after = folder(['b.jpg', '1'], ['c.jpg', '2'])
+    expect([...selectionOf(after, untouched)]).toEqual(['b.jpg', 'c.jpg'])
+    // Unless the person had said no to it.
+    expect([...selectionOf(after, choose(untouched, ['b.jpg'], false))]).toEqual(['c.jpg'])
+  })
+
+  it('leaves out a photo the person unmarked that could not be read for a while', () => {
+    const before = folder(['a.jpg', '1'], ['c.jpg', '2'])
+    const choices = choose(untouched, ['a.jpg'], false)
+    expect([...selectionOf(folder(['c.jpg', '2']), choices)]).toEqual(['c.jpg'])
+    expect([...selectionOf(before, choices)]).toEqual(['c.jpg'])
   })
 })
 

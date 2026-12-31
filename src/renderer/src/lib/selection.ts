@@ -1,15 +1,20 @@
 import type { GalleryPhoto } from '../../../shared/gallery'
 
-/** Names selected when a folder opens: first copy of each duplicate group, nothing Lume already edited. */
-export const defaultSelection = (photos: readonly GalleryPhoto[]): Set<string> =>
-  new Set(photos.filter((p) => p.includedByDefault).map((p) => p.name))
+/**
+ * What the person marked (true) or unmarked, by name. It outlives the photo leaving the list: one
+ * that another program is saving comes back as it was.
+ */
+export type Choices = ReadonlyMap<string, boolean>
 
-export const toggle = (selection: ReadonlySet<string>, name: string): Set<string> => {
-  const next = new Set(selection)
-  if (next.has(name)) next.delete(name)
-  else next.add(name)
-  return next
-}
+/**
+ * Selected names: what the person chose and, for the photos they did not touch, the default for
+ * the folder as it is now (first copy of each duplicate group, nothing Lume already edited).
+ */
+export const selectionOf = (photos: readonly GalleryPhoto[], choices: Choices): Set<string> =>
+  new Set(photos.filter((p) => choices.get(p.name) ?? p.includedByDefault).map((p) => p.name))
+
+export const choose = (choices: Choices, names: readonly string[], selected: boolean): Choices =>
+  new Map([...choices, ...names.map((name) => [name, selected] as const)])
 
 /** Selected names in gallery order (the order the run uses). */
 export const selectedInOrder = (
@@ -22,23 +27,6 @@ export const selectedEdited = (
   photos: readonly GalleryPhoto[],
   selection: ReadonlySet<string>
 ): number => photos.filter((p) => p.lumeMark !== null && selection.has(p.name)).length
-
-/**
- * Selection after the folder changed on disk: photos still there keep their
- * state, new ones start with the default, removed ones drop out.
- */
-export const mergeSelection = (
-  before: readonly GalleryPhoto[],
-  selection: ReadonlySet<string>,
-  after: readonly GalleryPhoto[]
-): Set<string> => {
-  const known = new Set(before.map((p) => p.name))
-  return new Set(
-    after
-      .filter((p) => (known.has(p.name) ? selection.has(p.name) : p.includedByDefault))
-      .map((p) => p.name)
-  )
-}
 
 /**
  * "2 fotos novas e 1 removida", or null when the names did not change. A photo that is there but

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::color::Compiled;
-use crate::vips::{Bytes, Decode, ImageError, Jpeg, Photo, Pixels, Size, Tolerance, session};
+use crate::vips::{Bytes, Decode, ImageError, Jpeg, Photo, Pixels, Size, session};
 
 const THUMB_SIZE: u32 = 360;
 const PREVIEW_SIZE: u32 = 1600;
@@ -17,9 +17,7 @@ type Result<T> = std::result::Result<T, ImageError>;
 /// Packed 8-bit sRGB: EXIF orientation applied, embedded profile converted, alpha dropped (like
 /// Pillow's `convert("RGB")`), grayscale expanded to three channels.
 fn decode_rgb(path: &Path, size: Size) -> Result<Pixels> {
-    let tolerance = Tolerance::Errors;
-    let options = Decode { tolerance, size, gray: false, keep_alpha: false };
-    let pixels = Photo::open(path)?.decode(&options)?.pixels()?;
+    let pixels = Photo::open(path)?.decode(&Decode { size, gray: false })?.pixels()?;
     if pixels.bands == 3 {
         Ok(pixels)
     } else {
@@ -50,12 +48,7 @@ pub fn preview(path: &Path, compiled: Option<&Compiled>) -> Result<Bytes> {
 
 pub fn thumbnail(path: &Path) -> Result<Bytes> {
     session(|| {
-        let options = Decode {
-            tolerance: Tolerance::Warnings,
-            size: Size::Within(THUMB_SIZE),
-            gray: false,
-            keep_alpha: true,
-        };
+        let options = Decode { size: Size::Within(THUMB_SIZE), gray: false };
         let picture = Photo::open(path)?.decode(&options)?;
         picture.jpeg(&Jpeg { quality: 80, full_chroma: false })
     })
@@ -71,8 +64,8 @@ pub struct Facts {
 }
 
 /// The Lume mark in the metadata of a file, if it has one.
-pub fn lume_mark(path: &Path) -> Option<String> {
-    session(|| Photo::open(path).ok()?.exif().and_then(find_lume_mark))
+pub fn lume_mark(path: &Path) -> Result<Option<String>> {
+    session(|| Ok(Photo::open(path)?.exif().and_then(find_lume_mark)))
 }
 
 pub fn facts(path: &Path) -> Facts {
@@ -106,8 +99,7 @@ fn find_lume_mark(exif: &[u8]) -> Option<String> {
 /// 64-bit difference hash of the upright photo, in hex: a bit is set where a pixel of the 9×8
 /// gray thumbnail is brighter than the one to its right. `src/shared/similar.ts` compares them.
 fn dhash(photo: &Photo) -> Result<String> {
-    let tolerance = Tolerance::Warnings;
-    let options = Decode { tolerance, size: Size::Exactly(9, 8), gray: true, keep_alpha: false };
+    let options = Decode { size: Size::Exactly(9, 8), gray: true };
     let gray = photo.decode(&options)?.pixels()?;
     if gray.data.len() != 72 {
         return Err(ImageError::Failed(format!("unexpected dHash size {}", gray.data.len())));
@@ -120,6 +112,8 @@ fn dhash(photo: &Photo) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
 
     use super::*;
     use crate::files::test_support::{fixtures, names, source};
@@ -215,12 +209,7 @@ mod tests {
     fn the_dhash_is_close_for_a_resized_copy_and_far_for_another_photo() {
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("copy.jpg");
-        let half = Decode {
-            tolerance: Tolerance::Errors,
-            size: Size::Within(150),
-            gray: false,
-            keep_alpha: false,
-        };
+        let half = Decode { size: Size::Within(150), gray: false };
         // Upright, at half size and low quality, without the orientation tag.
         session(|| {
             let picture = Photo::open(&source("scene.jpg")).unwrap().decode(&half).unwrap();
@@ -250,6 +239,50 @@ mod tests {
         let whole = fs::read(source("scene.jpg")).unwrap();
         fs::write(&path, &whole[..whole.len() / 2]).unwrap();
         assert!(matches!(edit(&path, &dark()), Err(ImageError::Failed(_))));
+    }
+
+    /// What the photo holds behind its transparent area is what the full edit writes.
+    #[test]
+    fn shows_the_color_behind_the_transparency_in_every_size() {
+        let dir = tempfile::tempdir().unwrap();
+        // 64×64, lossless, all of it (230, 60, 40) and fully transparent.
+        let webp = dir.path().join("hidden.webp");
+        let bytes = "UklGRiIAAABXRUJQVlA4TBYAAAAvP8APEAdQnpoXJQJAQvj/Xovof+oH";
+        fs::write(&webp, BASE64_STANDARD.decode(bytes).unwrap()).unwrap();
+        let first =
+            |path: &Path, size| session(|| decode_rgb(path, size).unwrap().data[..3].to_vec());
+        assert_eq!(first(&webp, Size::Full), [230, 60, 40]);
+        assert_eq!(first(&webp, Size::Within(20)), [230, 60, 40]);
+
+        // Transparent at the top right, over (x * 2, y * 2, 255 - x).
+        let png = source("alpha.png");
+        let small = session(|| decode_rgb(&png, Size::Within(60)).unwrap());
+        let at = 50 * 3;
+        for (color, expected) in small.data[at..at + 3].iter().zip([201u8, 1, 154]) {
+            assert!(color.abs_diff(expected) <= 6, "{:?}", &small.data[at..at + 3]);
+        }
+
+        // The gallery shows the photo as the edit does.
+        let thumb = dir.path().join("thumb.jpg");
+        fs::write(&thumb, &*thumbnail(&webp).unwrap()).unwrap();
+        for (color, expected) in first(&thumb, Size::Full).iter().zip([230u8, 60, 40]) {
+            assert!(color.abs_diff(expected) <= 4);
+        }
+    }
+
+    #[test]
+    fn shows_and_compares_a_slightly_damaged_photo_that_can_be_edited() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("damaged.jpg");
+        let mut jpeg = fs::read(source("scene.jpg")).unwrap();
+        let whole = facts(&source("scene.jpg"));
+        // Stray bytes before the image data: the decoder only warns about them.
+        let data = jpeg.windows(2).position(|m| m == [0xff, 0xda]).unwrap();
+        jpeg.splice(data..data, [0; 4]);
+        fs::write(&path, jpeg).unwrap();
+        assert!(edit(&path, &dark()).is_ok());
+        assert_eq!(*thumbnail(&path).unwrap(), *thumbnail(&source("scene.jpg")).unwrap());
+        assert_eq!(facts(&path), whole);
     }
 
     #[test]

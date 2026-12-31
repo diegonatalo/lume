@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
-import { expectNoA11yViolations } from './axe'
+import { expectNoA11yViolations, expectNoHorizontalScroll } from './axe'
 import { answerDialogs, expect, folderName, launchApp, SOURCES, test } from './fixtures'
 
 const card = (page: Page, name: string): Locator =>
@@ -164,8 +164,49 @@ test('follows photos added and removed while the folder is open', async ({
   await expect(page.getByRole('checkbox', { name: 'Incluir nova.png' })).toBeChecked()
   await expect(page.getByRole('checkbox', { name: 'Incluir gradient.png' })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
-  // gradient.png left, so its copy outra.png is no longer a duplicate, but it stays as it was.
+  // gradient.png left, so its copy outra.png is the only one now, and starts marked as any other.
   await expect(card(page, 'outra.png').getByText(/Duplicada/)).toHaveCount(0)
-  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
-  await expect(page.getByText('6 fotos · 3 selecionadas')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).toBeChecked()
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+
+  // Out of the folder for a moment (another program saving it), the photo comes back as it was.
+  rmSync(join(photoDir, 'tones.webp'))
+  await expect(page.getByText('5 fotos · 4 selecionadas')).toBeVisible()
+  copyFileSync(join(SOURCES, 'tones.webp'), join(photoDir, 'tones.webp'))
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
+})
+
+test('marks the photo it cannot read in the gallery', async ({ app, page, photoDir }) => {
+  writeFileSync(join(photoDir, 'quebrada.jpg'), 'not a photo')
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await expect(card(page, 'quebrada.jpg').getByText('Não foi possível ler')).toBeVisible()
+  await expect(page.getByText('Não foi possível ler')).toHaveCount(1)
+  await expectNoA11yViolations(page)
+})
+
+test('the photos stay within reach in a small window at 200%', async ({ app, page, photoDir }) => {
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  const session = await page.context().newCDPSession(page)
+  // The smallest window, without and with the largest zoom.
+  for (const [width, height] of [
+    [640, 480],
+    [320, 240]
+  ]) {
+    await session.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false
+    })
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBe(height)
+    const gallery = (await page.getByTestId('gallery').boundingBox())!
+    expect(gallery.height).toBeGreaterThanOrEqual(Math.min(288, height))
+    await expectNoHorizontalScroll(page)
+    const photo = page.getByRole('checkbox', { name: 'Incluir gradient.png' })
+    await photo.click()
+    await expect(photo).toBeInViewport()
+  }
 })
