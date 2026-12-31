@@ -176,3 +176,12 @@ test('follows photos added and removed while the folder is open', async ({
   await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
 })
+
+test('marks the photo it cannot read in the gallery', async ({ app, page, photoDir }) => {
+  writeFileSync(join(photoDir, 'quebrada.jpg'), 'not a photo')
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await expect(card(page, 'quebrada.jpg').getByText('Não foi possível ler')).toBeVisible()
+  await expect(page.getByText('Não foi possível ler')).toHaveCount(1)
+  await expectNoA11yViolations(page)
+})
