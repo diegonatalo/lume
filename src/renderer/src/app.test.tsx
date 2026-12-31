@@ -34,12 +34,14 @@ const view = (path: string, job: ScannedFolder['job'] = null): ScannedFolder => 
 let events: Channel<unknown> | undefined
 const emit = (event: string, payload?: unknown): void => events?.onmessage({ event, payload })
 let launched: ScannedFolder | null
+let launchError: { code: string; message: string } | null
 let launches = 0
 /** What the page said about closing the window, in order. */
 let closing: string[]
 
 beforeEach(() => {
   launches = 0
+  launchError = null
   closing = []
   mockIPC((command, args) => {
     if (command.startsWith('window_')) {
@@ -51,6 +53,7 @@ beforeEach(() => {
     if (command === 'presets_list') return [{ ...findPreset('dark-aesthetic')!, builtIn: true }]
     if (command !== 'folder_launch') return []
     launches++
+    if (launchError) throw launchError
     return launched
   })
 })
@@ -158,6 +161,49 @@ describe('closing the window', () => {
     expect(question()).not.toHaveTextContent('salvas')
     await userEvent.click(screen.getByRole('button', { name: 'Parar e fechar' }))
     expect(closing).toEqual(['window_close_asked', 'window_close'])
+  })
+})
+
+describe('a launch with something that cannot be opened', () => {
+  const message = '“nota.txt” não é uma pasta nem uma foto.'
+  const launchNote = async (): Promise<void> => {
+    launchError = { code: 'launch-not-folder', message }
+    await act(async () => emit('folder:launch-requested', { folder: null }))
+    launchError = null
+  }
+
+  it('says why over the open folder, until the next action', async () => {
+    launched = null
+    render(<App />)
+    await launch(view('fotos'))
+    await launchNote()
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    await userEvent.click(apply())
+    expect(screen.getByRole('alert')).toHaveTextContent('Selecione ao menos uma foto.')
+    await launchNote()
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    await userEvent.click(screen.getByRole('button', { name: '← Pastas' }))
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+  })
+
+  it('says why over the editor, which keeps the changes', async () => {
+    await edit(true)
+    await launchNote()
+    expect(screen.getByText(message)).toHaveAttribute('role', 'alert')
+    expect(screen.getByRole('slider', { name: 'Contraste' })).toHaveValue('0.3')
+    await userEvent.click(screen.getByRole('button', { name: '← Voltar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Descartar' }))
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+  })
+
+  it('does not say it again after another folder was opened', async () => {
+    launched = null
+    render(<App />)
+    await launchNote()
+    expect(screen.getByRole('alert')).toHaveTextContent(message)
+    await launch(view('fotos'))
+    await userEvent.click(screen.getByRole('button', { name: '← Pastas' }))
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
   })
 })
 

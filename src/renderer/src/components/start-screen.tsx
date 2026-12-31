@@ -9,9 +9,15 @@ type Props = {
   onOpen: (folder: FolderView) => void
   /** Why the folder the app was launched with could not be opened. */
   launchError?: string
+  /** The person moved on: that error is over. */
+  onClearLaunchError?: () => void
 }
 
-export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Element => {
+export const StartScreen = ({
+  onOpen,
+  launchError = '',
+  onClearLaunchError
+}: Props): React.JSX.Element => {
   const [recent, setRecent] = useState<RecentFolder[]>([])
   /** Bytes of the thumbnails and previews on disk. */
   const [previews, setPreviews] = useState(0)
@@ -25,10 +31,15 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
     call('previews_usage').then(setPreviews, () => setPreviews(0))
   }, [])
 
+  const clearErrors = (): void => {
+    setError('')
+    onClearLaunchError?.()
+  }
+
   const open = async (load: () => Promise<FolderView | null>): Promise<void> => {
     if (busy) return
     setBusy(true)
-    setError('')
+    clearErrors()
     setStatus('Lendo as fotos da pasta…')
     try {
       const folder = await load()
@@ -43,6 +54,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
   }
 
   const forget = async (path: string): Promise<void> => {
+    clearErrors()
     try {
       setRecent(await call('folder_forget', { path }))
       document.getElementById('pick-folder')?.focus()
@@ -52,7 +64,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
   }
 
   const clearPreviews = async (): Promise<void> => {
-    setError('')
+    clearErrors()
     try {
       const left = await call('previews_clear')
       setPreviews(left)
@@ -88,7 +100,7 @@ export const StartScreen = ({ onOpen, launchError = '' }: Props): React.JSX.Elem
           </p>
         </div>
         <p role="alert" className="mt-3 text-sm text-red-300">
-          {error || launchError}
+          {launchError || error}
         </p>
       </div>
 

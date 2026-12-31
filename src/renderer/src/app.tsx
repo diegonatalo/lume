@@ -14,6 +14,7 @@ export const App = (): React.JSX.Element => {
   const [folder, setFolder] = useState<FolderView | null>(null)
   const [presets, setPresets] = useState<PresetInfo[]>([])
   const [launchError, setLaunchError] = useState('')
+  const clearLaunchError = useCallback((): void => setLaunchError(''), [])
   // Kept here because a run can finish while no folder screen is listening to it.
   const finishedJobs = useRef(new Map<string, JobSummary>())
 
@@ -91,7 +92,11 @@ export const App = (): React.JSX.Element => {
   if (!folder)
     return (
       <>
-        <StartScreen onOpen={setFolder} launchError={launchError} />
+        <StartScreen
+          onOpen={setFolder}
+          launchError={launchError}
+          onClearLaunchError={clearLaunchError}
+        />
         {closeDialog}
       </>
     )
@@ -104,7 +109,10 @@ export const App = (): React.JSX.Element => {
         finishedJobs={finishedJobs}
         onPresetsChanged={reloadPresets}
         onUnsavedChange={onUnsavedChange}
+        launchError={launchError}
+        onClearLaunchError={clearLaunchError}
         onClose={() => {
+          clearLaunchError()
           call('folder_close').catch(() => {})
           setFolder(null)
         }}

@@ -61,6 +61,24 @@ test('a second launch hands its folder to the open window', async ({
   }
 })
 
+test('a second launch with something it cannot open says so over the open folder', async ({
+  app,
+  page,
+  userDataDir,
+  photoDir
+}) => {
+  await launchAgain(userDataDir, [photoDir])
+  await expect(page.getByRole('heading', { level: 1, name: folderName(photoDir) })).toBeVisible()
+  const notes = join(photoDir, 'notas.txt')
+  writeFileSync(notes, 'x')
+  await launchAgain(userDataDir, [notes])
+  await expect(page.getByRole('alert')).toHaveText(`“${notes}” não é uma pasta nem uma foto.`)
+  await page.getByRole('button', { name: '← Pastas' }).click()
+  await expect(page.getByRole('button', { name: 'Escolher pasta' })).toBeVisible()
+  await expect(page.getByRole('alert')).toBeEmpty()
+  await app.close()
+})
+
 test('leaving a folder in the middle of a run and coming back follows the run to its end', async ({
   app,
   page,

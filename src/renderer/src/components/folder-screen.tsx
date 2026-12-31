@@ -29,6 +29,10 @@ type Props = {
   onPresetsChanged: () => Promise<PresetInfo[]>
   /** The preset editor has, or no longer has, changes that closing it would throw away. */
   onUnsavedChange: (unsaved: boolean) => void
+  /** Why what another launch asked for could not be opened. */
+  launchError?: string
+  /** The person moved on: that error is over. */
+  onClearLaunchError?: () => void
   onClose: () => void
 }
 
@@ -52,6 +56,8 @@ export const FolderScreen = ({
   finishedJobs,
   onPresetsChanged,
   onUnsavedChange,
+  launchError = '',
+  onClearLaunchError,
   onClose
 }: Props): React.JSX.Element => {
   // The folder is watched: the list follows photos added or removed on disk.
@@ -127,10 +133,15 @@ export const FolderScreen = ({
     }
   }, [finish, finishedJobs])
 
+  const clearErrors = (): void => {
+    setError('')
+    onClearLaunchError?.()
+  }
+
   const start = async (answers: Answers = {}): Promise<void> => {
     if (busy) return
     setDialog(null)
-    setError('')
+    clearErrors()
     const include = selectedInOrder(photos, selection)
     if (include.length === 0) {
       setError('Selecione ao menos uma foto.')
@@ -176,6 +187,7 @@ export const FolderScreen = ({
 
   const cancel = async (): Promise<void> => {
     if (!job) return
+    clearErrors()
     setStatus('Cancelando… as fotos em andamento terminam primeiro.')
     try {
       await call('job_cancel', { jobId: job.id })
@@ -186,6 +198,7 @@ export const FolderScreen = ({
 
   const reveal = async (): Promise<void> => {
     if (!summary) return
+    clearErrors()
     try {
       await call('folder_reveal', { path: folder.path, subfolder: summary.outputName })
     } catch (e) {
@@ -194,7 +207,7 @@ export const FolderScreen = ({
   }
 
   const importCube = async (): Promise<void> => {
-    setError('')
+    clearErrors()
     try {
       const imported = await call('presets_import_cube')
       if (!imported) return
@@ -206,7 +219,14 @@ export const FolderScreen = ({
     }
   }
 
+  const openEditor = (): void => {
+    if (!preset) return
+    clearErrors()
+    setEditing(true)
+  }
+
   const closeEditor = (message?: string): void => {
+    onClearLaunchError?.()
     setEditing(false)
     if (message) setStatus(message)
   }
@@ -235,6 +255,7 @@ export const FolderScreen = ({
         photos={photos}
         initialPhoto={photos.find((p) => selection.has(p.name))?.hash ?? null}
         onUnsavedChange={onUnsavedChange}
+        launchError={launchError}
         onClose={() => closeEditor()}
         onSaved={async (saved) => {
           await onPresetsChanged()
@@ -300,7 +321,7 @@ export const FolderScreen = ({
               )}
             </select>
           </label>
-          <Button ref={editButton} onClick={() => preset && setEditing(true)}>
+          <Button ref={editButton} onClick={openEditor}>
             Editar preset
           </Button>
           <Button onClick={importCube}>Importar .cube</Button>
@@ -359,7 +380,7 @@ export const FolderScreen = ({
           </details>
         )}
         <div role="alert" className="text-sm text-red-300">
-          {error}
+          {launchError || error}
         </div>
         {summary && (
           <div className="flex flex-wrap items-center gap-3">

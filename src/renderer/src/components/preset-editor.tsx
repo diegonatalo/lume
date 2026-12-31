@@ -26,6 +26,8 @@ type Props = {
   onDeleted: () => void
   /** Whether closing the editor now would throw changes away. False when it closes. */
   onUnsavedChange: (unsaved: boolean) => void
+  /** Why what another launch asked for could not be opened. */
+  launchError?: string
   onClose: () => void
 }
 
@@ -83,6 +85,7 @@ export const PresetEditor = ({
   onSaved,
   onDeleted,
   onUnsavedChange,
+  launchError = '',
   onClose
 }: Props): React.JSX.Element => {
   const initial = useMemo(() => toAdjustments(preset), [preset])
@@ -196,6 +199,10 @@ export const PresetEditor = ({
           Ver original
         </Button>
       </header>
+
+      <p role="alert" className="px-6 text-sm text-red-300 not-empty:pt-3">
+        {launchError}
+      </p>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 md:flex-row">
         <section
