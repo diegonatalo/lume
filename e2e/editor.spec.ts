@@ -131,4 +131,23 @@ test('saves a preset, asks when its version changes, and deletes it', async ({
   await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('dark-aesthetic')
   // The photos edited with it stay.
   expect(readdirSync(join(photoDir, 'meu-escuro'))).toContain('scene.jpg')
+
+  // Made again under the same name, it is version 1 once more, with other adjustments.
+  await openEditor(page)
+  await page.getByRole('slider', { name: 'Intensidade' }).fill('0.5')
+  await page.getByRole('textbox', { name: 'Nome do preset' }).fill('Meu escuro')
+  await page.getByRole('button', { name: 'Salvar como novo preset' }).click()
+  await expect(page.getByRole('combobox', { name: 'Preset' })).toHaveValue('meu-escuro')
+  await page.getByRole('checkbox', { name: 'Incluir tones.webp' }).uncheck()
+  await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
+  await expect(dialog).toContainText('fotos feitas com outros ajustes do Meu escuro')
+  await expect(dialog).toContainText('1 foto da pasta de saída não está marcada')
+  await expect(
+    dialog.getByRole('button', { name: 'Refazer só as 3 marcadas na mesma pasta' })
+  ).toBeVisible()
+  await dialog.getByRole('button', { name: 'Salvar numa pasta nova (meu-escuro-v1)' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Pronto' })).toHaveText(
+    'Pronto: 3 fotos editadas.'
+  )
+  expect(readdirSync(join(photoDir, 'meu-escuro-v1'))).toContain('scene.jpg')
 })

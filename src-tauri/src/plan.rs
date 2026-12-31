@@ -58,7 +58,12 @@ pub enum Plan {
         skipped: usize,
     },
     /// The folder holds results of another version of the preset: the person decides.
-    PresetChanged { previous_versions: Vec<u64> },
+    PresetChanged {
+        previous_versions: Vec<u64>,
+        /// How many of those results are of photos the person did not include: redoing leaves
+        /// them as they are.
+        left_out: usize,
+    },
     /// These files were made from other originals than the ones now under the same names: the
     /// person decides.
     OriginalsChanged { outputs: Vec<String> },
@@ -73,27 +78,49 @@ pub struct PlanInput<'a> {
     pub output_files: &'a [String],
     /// Every photo name in the source folder, included or not.
     pub folder_names: &'a [String],
-    /// The person chose to redo everything made with another version.
+    /// The person chose to redo here the included photos made with another version.
     pub redo_all: bool,
     /// The answer to a previous `OriginalsChanged`.
     pub originals: Option<OriginalsChoice>,
 }
 
+/// Results of another version of the preset, or of other parameters under the same version. The
+/// ones whose original is gone do not count.
+fn of_other_versions<'a>(
+    entries: &'a [ManifestEntry],
+    preset: &PresetRef,
+    folder_names: &[String],
+) -> Vec<&'a ManifestEntry> {
+    let in_folder: HashSet<_> = folder_names.iter().collect();
+    entries.iter().filter(|e| !preset.made(e) && in_folder.contains(&e.source)).collect()
+}
+
+/// Whether a run in the folder of this manifest would stop at `Plan::PresetChanged`.
+pub fn holds_other_versions(
+    manifest: &Manifest,
+    preset: &PresetRef,
+    folder_names: &[String],
+) -> bool {
+    !of_other_versions(&manifest.entries, preset, folder_names).is_empty()
+}
+
 pub fn plan(input: &PlanInput) -> Plan {
     let PlanInput { photos, preset, .. } = *input;
     let entries = input.manifest.map_or(&[][..], |m| &m.entries);
-    // Results of another version whose original is gone do not block the run.
-    let in_folder: HashSet<_> = input.folder_names.iter().collect();
-    let previous_versions: BTreeSet<u64> = entries
-        .iter()
-        .filter(|e| !preset.made(e) && in_folder.contains(&e.source))
-        .map(|e| e.preset_version)
-        .collect();
-    if !previous_versions.is_empty() && !input.redo_all {
-        return Plan::PresetChanged { previous_versions: previous_versions.into_iter().collect() };
+    let on_disk: HashSet<String> = input.output_files.iter().map(|f| name_key(f)).collect();
+    let outdated = of_other_versions(entries, preset, input.folder_names);
+    if !outdated.is_empty() && !input.redo_all {
+        let included: HashSet<_> = photos.iter().map(|p| &p.name).collect();
+        let stays = |e: &ManifestEntry| {
+            !included.contains(&e.source) && on_disk.contains(&name_key(&e.output))
+        };
+        let previous_versions: BTreeSet<_> = outdated.iter().map(|e| e.preset_version).collect();
+        return Plan::PresetChanged {
+            previous_versions: previous_versions.into_iter().collect(),
+            left_out: outdated.iter().filter(|e| stays(e)).count(),
+        };
     }
 
-    let on_disk: HashSet<String> = input.output_files.iter().map(|f| name_key(f)).collect();
     let by_source: HashMap<&str, &ManifestEntry> =
         entries.iter().map(|e| (e.source.as_str(), e)).collect();
     // Names the run must not hand to another photo: every file already there
@@ -413,7 +440,7 @@ mod tests {
         let entries = vec![entry("a.png", '1', "a.jpg")];
         let preset = PresetRef { version: 2, params_hash: h('b'), ..preset() };
         let newer = Case { entries, files: &["a.jpg"], preset, ..case(&[("a.png", '1')]) };
-        assert_eq!(newer.plan(), Plan::PresetChanged { previous_versions: vec![1] });
+        assert_eq!(newer.plan(), Plan::PresetChanged { previous_versions: vec![1], left_out: 0 });
     }
 
     #[test]

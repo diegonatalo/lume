@@ -24,7 +24,8 @@ use crate::images::lume_mark;
 use crate::manifest::{Manifest, ManifestEntry, Pending};
 use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, name_key, validate_folder_name};
 use crate::plan::{
-    OriginalsChoice, Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name,
+    OriginalsChoice, Plan, PlanInput, PlanPhoto, PresetRef, Task, holds_other_versions, plan,
+    versioned_folder_name,
 };
 use crate::presets::Preset;
 use crate::scan::Scan;
@@ -69,6 +70,8 @@ pub enum JobStart {
     PresetChanged {
         previous_versions: Vec<u64>,
         new_folder_name: String,
+        /// How many of those results are of photos left out of this run.
+        left_out: usize,
     },
     /// These files of the output folder were made from other originals than the ones now under
     /// the same names.
@@ -357,6 +360,31 @@ fn leftovers(manifest: &Manifest, files: &[String]) -> Vec<String> {
     files.iter().filter(ours).cloned().collect()
 }
 
+/// The folder for this version of the preset, apart from the others: the first name that is free
+/// or that already holds only this version. A preset deleted and made again under the same name
+/// repeats the version of the old one, whose edits may be in the plain name.
+fn new_folder_name(
+    folder: &Path,
+    preset: &Preset,
+    preset_ref: &PresetRef,
+    folder_names: &[String],
+) -> AppResult<String> {
+    let plain = versioned_folder_name(&preset.id, preset.version);
+    let mut name = plain.clone();
+    for n in 2.. {
+        match inspect_output(&folder.join(&name), preset)? {
+            Output::Free => break,
+            Output::Lume { manifest, .. }
+                if !holds_other_versions(&manifest, preset_ref, folder_names) =>
+            {
+                break;
+            }
+            _ => name = format!("{plain}-{n}"),
+        }
+    }
+    Ok(name)
+}
+
 fn file_names(dir: &Path) -> io::Result<Vec<String>> {
     let files = fs::read_dir(dir)?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file()));
     Ok(files.map(|e| e.file_name().to_string_lossy().into_owned()).collect())
@@ -416,13 +444,16 @@ impl Jobs {
         listener: impl Fn(JobEvent) + Send + Sync + 'static,
     ) -> AppResult<JobStart> {
         let preset = setup.preset;
-        let output_name = match (&request.output_name, request.choice) {
-            (Some(name), _) => name.trim().to_owned(),
-            (None, Some(JobChoice::NewFolder)) => versioned_folder_name(&preset.id, preset.version),
-            (None, _) => preset.id.clone(),
+        // None: a new folder, whose name depends on what is there.
+        let named = match (&request.output_name, request.choice) {
+            (Some(name), _) => Some(name.trim()),
+            (None, Some(JobChoice::NewFolder)) => None,
+            (None, _) => Some(preset.id.as_str()),
         };
-        validate_folder_name(&output_name)
-            .map_err(|reason| AppError::new("invalid-output-name", reason))?;
+        if let Some(name) = named {
+            validate_folder_name(name)
+                .map_err(|reason| AppError::new("invalid-output-name", reason))?;
+        }
 
         // Before anything slow, so a double click cannot start two runs.
         let reservation = self.reserve(folder)?;
@@ -455,6 +486,10 @@ impl Jobs {
         };
         let folder_names: Vec<_> =
             photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
+        let output_name = match named {
+            Some(name) => name.to_owned(),
+            None => new_folder_name(folder, preset, &preset_ref, &folder_names)?,
+        };
         let output_dir = folder.join(&output_name);
         let (manifest, files, leftovers) = match inspect_output(&output_dir, preset)? {
             Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
@@ -472,9 +507,13 @@ impl Jobs {
         });
         let (tasks, skipped) = match planned {
             Plan::Run { tasks, skipped } => (tasks, skipped),
-            Plan::PresetChanged { previous_versions } => {
-                let new_folder_name = versioned_folder_name(&preset.id, preset.version);
-                return Ok(JobStart::PresetChanged { previous_versions, new_folder_name });
+            Plan::PresetChanged { previous_versions, left_out } => {
+                let new_folder_name = new_folder_name(folder, preset, &preset_ref, &folder_names)?;
+                return Ok(JobStart::PresetChanged {
+                    previous_versions,
+                    new_folder_name,
+                    left_out,
+                });
             }
             Plan::OriginalsChanged { outputs } => {
                 return Ok(JobStart::OriginalsChanged { outputs });
@@ -1064,6 +1103,7 @@ mod tests {
         let asked = JobStart::PresetChanged {
             previous_versions: vec![99],
             new_folder_name: "dark-aesthetic-v1".into(),
+            left_out: 0,
         };
         assert_eq!(env.refused(&env.everything()).unwrap(), asked);
 
@@ -1231,6 +1271,61 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_new_folder_for_a_preset_made_again_under_the_same_name() {
+        let mut env = env();
+        let made_again = |amount| Preset {
+            operations: vec![Operation::Saturation { amount }],
+            ..built_in()[0].clone()
+        };
+        let suggested = |env: &Env| match env.refused(&env.everything()).unwrap() {
+            JobStart::PresetChanged { previous_versions, new_folder_name, .. } => {
+                assert_eq!(previous_versions, [1]);
+                new_folder_name
+            }
+            other => panic!("{other:?}"),
+        };
+        let apart = |env: &Env| {
+            let choice = Some(JobChoice::NewFolder);
+            env.apply(&JobRequest { choice, ..env.everything() }).2
+        };
+        env.apply_all();
+        for (amount, name) in [(0.5, "dark-aesthetic-v1"), (0.6, "dark-aesthetic-v1-2")] {
+            env.preset = made_again(amount);
+            assert_eq!(suggested(&env), name);
+            let summary = apart(&env);
+            assert_eq!((summary.output_name.as_str(), summary.rendered), (name, 3));
+            // The same folder from then on.
+            assert_eq!(suggested(&env), name);
+            assert_eq!(counts(&apart(&env)), [0, 0, 3, 0, 0]);
+        }
+        // Nor a folder that is not of Lume.
+        env.preset = made_again(0.7);
+        fs::create_dir(env.dir.path().join("dark-aesthetic-v1-3")).unwrap();
+        assert_eq!(suggested(&env), "dark-aesthetic-v1-4");
+    }
+
+    #[test]
+    fn says_how_many_edits_of_another_version_a_partial_run_leaves() {
+        let env = env();
+        env.apply_all();
+        let mut manifest = env.manifest();
+        manifest.entries.iter_mut().for_each(|e| e.preset_version = 99);
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+        let some = include(env.everything(), &["scene.jpg"]);
+        let left_out = |request: &JobRequest| match env.refused(request).unwrap() {
+            JobStart::PresetChanged { left_out, .. } => left_out,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((left_out(&some), left_out(&env.everything())), (2, 0));
+        // Gone from the output folder: there is nothing left of it.
+        fs::remove_file(env.out("tones.jpg")).unwrap();
+        assert_eq!(left_out(&some), 1);
+        let redo = JobRequest { choice: Some(JobChoice::RedoAll), ..some };
+        assert_eq!(counts(&env.apply(&redo).2), [1, 0, 0, 0, 0]);
+        assert_eq!(env.manifest().entries.iter().filter(|e| e.preset_version == 99).count(), 2);
+    }
+
+    #[test]
     fn reports_photos_that_fail_and_keeps_going() {
         let env = env();
         fs::write(env.dir.path().join("broken.jpg"), "not a jpeg").unwrap();
@@ -1362,11 +1457,14 @@ mod tests {
             json(started),
             r#"{"jobId":"x","kind":"started","outputName":"y","skipped":1,"total":2}"#
         );
-        let changed =
-            JobStart::PresetChanged { previous_versions: vec![1], new_folder_name: "z".into() };
+        let changed = JobStart::PresetChanged {
+            previous_versions: vec![1],
+            new_folder_name: "z".into(),
+            left_out: 2,
+        };
         assert_eq!(
             json(changed),
-            r#"{"kind":"preset-changed","newFolderName":"z","previousVersions":[1]}"#
+            r#"{"kind":"preset-changed","leftOut":2,"newFolderName":"z","previousVersions":[1]}"#
         );
         let originals = JobStart::OriginalsChanged { outputs: vec!["a.jpg".into()] };
         assert_eq!(json(originals), r#"{"kind":"originals-changed","outputs":["a.jpg"]}"#);

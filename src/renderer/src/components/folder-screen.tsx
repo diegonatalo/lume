@@ -398,6 +398,8 @@ export const FolderScreen = ({
           currentVersion={preset.version}
           previousVersions={dialog.result.previousVersions}
           newFolderName={dialog.result.newFolderName}
+          included={selection.size}
+          leftOut={dialog.result.leftOut}
           onRedoAll={() => start({ choice: 'redo-all', outputName: dialog.outputName })}
           onNewFolder={() => start({ choice: 'new-folder' })}
           onClose={() => setDialog(null)}

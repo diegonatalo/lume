@@ -80,7 +80,12 @@ describe('applying to a folder with another name', () => {
   it('redoes everything in the folder the person named', async () => {
     answers = [
       { kind: 'output-taken', outputName: 'dark-aesthetic' },
-      { kind: 'preset-changed', previousVersions: [1], newFolderName: 'dark-aesthetic-v2' },
+      {
+        kind: 'preset-changed',
+        previousVersions: [1],
+        newFolderName: 'dark-aesthetic-v2',
+        leftOut: 0
+      },
       { kind: 'started', jobId: 'j1', outputName: 'dark-feed', total: 1, skipped: 0 }
     ]
     const user = userEvent.setup()
@@ -93,6 +98,41 @@ describe('applying to a folder with another name', () => {
     await user.click(await screen.findByRole('button', { name: 'Refazer todas na mesma pasta' }))
     expect(requests).toHaveLength(3)
     expect(requests[2]).toMatchObject({ choice: 'redo-all', outputName: 'dark-feed' })
+  })
+})
+
+describe('applying to a folder with edits of another version', () => {
+  const ask = async (previousVersions: number[], leftOut: number): Promise<HTMLElement> => {
+    answers = [
+      { kind: 'preset-changed', previousVersions, newFolderName: 'dark-aesthetic-v1-2', leftOut }
+    ]
+    show([], [photo('a.jpg', '1'), photo('b.jpg', '2')])
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar' }))
+    return screen.findByRole('dialog', { name: 'O preset mudou' })
+  }
+
+  it('says how many it redoes and how many it leaves', async () => {
+    expect(await ask([3], 4)).toHaveTextContent('4 fotos da pasta de saída não estão marcadas')
+    expect(
+      screen.getByRole('button', { name: 'Refazer só as 2 marcadas na mesma pasta' })
+    ).toBeInTheDocument()
+  })
+
+  it('speaks of all of them only when none is left', async () => {
+    const dialog = await ask([3], 0)
+    expect(dialog).toHaveTextContent('Dark aesthetic v3, e a versão atual é a v1.')
+    expect(dialog).not.toHaveTextContent('não está')
+    expect(screen.getByRole('button', { name: 'Refazer todas na mesma pasta' })).toBeInTheDocument()
+  })
+
+  it('does not call another version what has the same number', async () => {
+    const dialog = await ask([1], 0)
+    expect(dialog).toHaveTextContent('fotos feitas com outros ajustes do Dark aesthetic.')
+    expect(dialog).not.toHaveTextContent('v1,')
+    cleanup()
+    expect(await ask([1, 3], 0)).toHaveTextContent(
+      'Dark aesthetic v3 e com outros ajustes desta versão, e a versão atual é a v1.'
+    )
   })
 })
 
@@ -135,7 +175,12 @@ describe('applying when an original changed under the same name', () => {
 
   it('remembers what was answered before about the version of the preset', async () => {
     answers = [
-      { kind: 'preset-changed', previousVersions: [1], newFolderName: 'dark-aesthetic-v2' },
+      {
+        kind: 'preset-changed',
+        previousVersions: [1],
+        newFolderName: 'dark-aesthetic-v2',
+        leftOut: 0
+      },
       asked,
       started
     ]
