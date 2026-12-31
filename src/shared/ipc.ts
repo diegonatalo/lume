@@ -29,6 +29,12 @@ export type RecentFolder = { path: string; name: string }
 type Command<Input, Output> = { input: Input; output: Output }
 
 export type LumeCommands = {
+  /** Whether closing the window now would lose changes of the preset editor. */
+  window_unsaved: Command<{ unsaved: boolean }, void>
+  /** The question about closing is on the screen. Without this, the next try closes the window. */
+  window_close_asked: Command<undefined, void>
+  /** Closes the window without asking again. */
+  window_close: Command<undefined, void>
   presets_list: Command<undefined, PresetInfo[]>
   /** Creates (no id) or updates one of the user's presets. */
   presets_save: Command<PresetDraft, PresetInfo>
@@ -68,4 +74,6 @@ export type LumeEvents = {
   'folder:changed': ScannedFolder
   /** Another launch asked for a folder (null: not a folder): call folder_launch to open it. */
   'folder:launch-requested': { folder: string | null }
+  /** The person asked to close the window and something would be lost: ask them. */
+  'window:close-requested': { applying: boolean }
 }

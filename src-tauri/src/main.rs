@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod closing;
 mod color;
 mod commands;
 mod cube;
@@ -111,6 +112,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             window::window_zoom,
+            commands::window_unsaved,
+            commands::window_close_asked,
+            commands::window_close,
             commands::events_subscribe,
             commands::presets_list,
             commands::presets_save,
@@ -136,8 +140,16 @@ fn main() {
             Ok(window::open(app.handle())?)
         })
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Destroyed) {
-                window.state::<Arc<Lume>>().cancel_jobs();
+            let app = window.state::<Arc<Lume>>();
+            match event {
+                WindowEvent::CloseRequested { api, .. } if !app.request_close() => {
+                    api.prevent_close();
+                    // Closed from the taskbar, the window may not be in sight.
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+                WindowEvent::Destroyed => app.cancel_jobs(),
+                _ => {}
             }
         })
         .run(context)

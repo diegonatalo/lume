@@ -29,6 +29,11 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[derive(Deserialize)]
+pub struct UnsavedInput {
+    unsaved: bool,
+}
+
+#[derive(Deserialize)]
 pub struct IdInput {
     id: String,
 }
@@ -83,6 +88,24 @@ async fn pick(
 #[tauri::command]
 pub fn events_subscribe(app: App, events: Channel<Event>) {
     app.subscribe(events);
+}
+
+/// Whether closing the window now would lose changes of the preset editor.
+#[tauri::command]
+pub fn window_unsaved(app: App, input: UnsavedInput) {
+    app.set_unsaved(input.unsaved);
+}
+
+/// The page is asking the person whether to close the window.
+#[tauri::command]
+pub fn window_close_asked(app: App) {
+    app.close_asked();
+}
+
+/// The person said yes: closes without asking again.
+#[tauri::command]
+pub fn window_close(window: WebviewWindow) -> AppResult<()> {
+    window.destroy().map_err(AppError::internal)
 }
 
 #[tauri::command]

@@ -3,11 +3,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::ipc::Channel;
 
+use crate::closing::Closing;
 use crate::error::{AppError, AppResult};
 use crate::folders::{FolderAccess, folder_name};
 use crate::jobs::{
@@ -57,6 +58,10 @@ pub enum Event {
     /// `folder_launch` to open it.
     #[serde(rename = "folder:launch-requested")]
     LaunchRequested { folder: Option<PathBuf> },
+    /// The person asked to close the window and something would be lost: the page asks them, says
+    /// so with `window_close_asked`, and closes with `window_close`.
+    #[serde(rename = "window:close-requested")]
+    CloseRequested { applying: bool },
 }
 
 pub struct Lume {
@@ -73,6 +78,7 @@ pub struct Lume {
     /// Folder from the command line, waiting for the page to ask for it.
     launch: Mutex<Option<PathBuf>>,
     page: Mutex<Option<Channel<Event>>>,
+    closing: Mutex<Closing>,
 }
 
 impl Lume {
@@ -88,12 +94,35 @@ impl Lume {
             watcher: Mutex::default(),
             launch: Mutex::new(launch),
             page: Mutex::default(),
+            closing: Mutex::default(),
         }
     }
 
     /// From now on this page gets the events.
     pub fn subscribe(&self, page: Channel<Event>) {
         *self.page.lock().unwrap() = Some(page);
+        // A page that just loaded has nothing to lose.
+        *self.closing.lock().unwrap() = Closing::default();
+    }
+
+    /// The preset editor has, or no longer has, changes that were not saved.
+    pub fn set_unsaved(&self, unsaved: bool) {
+        self.closing.lock().unwrap().unsaved = unsaved;
+    }
+
+    /// The person asked to close the window. False: it stays, and the page asks them about it.
+    pub fn request_close(&self) -> bool {
+        let applying = self.jobs.any_running();
+        let close = self.closing.lock().unwrap().request(applying, Instant::now());
+        if !close {
+            self.emit(Event::CloseRequested { applying });
+        }
+        close
+    }
+
+    /// The page is showing the question.
+    pub fn close_asked(&self) {
+        self.closing.lock().unwrap().asked();
     }
 
     fn emit(&self, event: Event) {
@@ -375,6 +404,23 @@ mod tests {
         let summary = env.event("job:done");
         assert_eq!((&summary["rendered"], &summary["folder"]), (&json!(1), &json!(env.path())));
         assert!(env.folder().join("dark-aesthetic").join("a.jpg").exists());
+    }
+
+    #[test]
+    fn asks_before_the_window_closes_only_when_something_would_be_lost() {
+        let env = Env::new();
+        assert!(env.app.request_close());
+        env.app.set_unsaved(true);
+        assert!(!env.app.request_close());
+        assert_eq!(env.event("window:close-requested"), json!({ "applying": false }));
+        env.app.set_unsaved(false);
+        assert!(env.app.request_close());
+
+        let running = env.app.jobs.reserve(&env.folder()).unwrap();
+        assert!(!env.app.request_close());
+        assert_eq!(env.event("window:close-requested"), json!({ "applying": true }));
+        drop(running);
+        assert!(env.app.request_close());
     }
 
     #[test]

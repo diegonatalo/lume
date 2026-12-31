@@ -283,7 +283,7 @@ fn threads_that_fit(mut pixels: Vec<u64>, threads: usize, memory: u64) -> usize 
 }
 
 /// Frees the folder when the run ends or fails to start.
-struct Reservation {
+pub struct Reservation {
     jobs: Arc<Jobs>,
     key: String,
     job: Arc<Job>,
@@ -416,7 +416,7 @@ fn now() -> String {
 }
 
 impl Jobs {
-    fn reserve(self: &Arc<Self>, folder: &Path) -> AppResult<Reservation> {
+    pub fn reserve(self: &Arc<Self>, folder: &Path) -> AppResult<Reservation> {
         let key = folder_key(folder);
         let mut running = self.running.lock().unwrap();
         if running.contains_key(&key) {
@@ -585,6 +585,11 @@ impl Jobs {
         for job in self.running.lock().unwrap().values() {
             job.canceled.store(true, Ordering::Relaxed);
         }
+    }
+
+    /// Whether a run is going, in any folder.
+    pub fn any_running(&self) -> bool {
+        !self.running.lock().unwrap().is_empty()
     }
 
     /// The run in progress in a folder, if any.

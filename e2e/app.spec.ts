@@ -89,6 +89,12 @@ test('grows with Ctrl +, and goes back with Ctrl 0', async ({ page }) => {
   await expect.poll(width).toBe(normal)
 })
 
+test('closes right away when there is nothing to lose', async ({ app, page }) => {
+  await expect(page.getByRole('button', { name: 'Escolher pasta' })).toBeVisible()
+  app.closeWindow()
+  await expect.poll(app.exitCode).toBe(0)
+})
+
 test('start screen has no accessibility violations', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   await expectNoA11yViolations(page)

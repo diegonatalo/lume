@@ -1,5 +1,5 @@
 import { chromium, test as base, type Browser, type Page } from '@playwright/test'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createServer, type AddressInfo } from 'node:net'
@@ -16,6 +16,10 @@ export type App = {
   page: Page
   userDataDir: string
   close: () => Promise<void>
+  /** Clicks the close button of the window, as far as the app can tell. */
+  closeWindow: () => void
+  /** The exit code, once the app is closed. */
+  exitCode: () => number | null
 }
 
 type Fixtures = {
@@ -54,6 +58,34 @@ const freePort = (): Promise<number> =>
     })
   })
 
+/**
+ * What the close button does. Found by the title: the process has other windows, and they must not
+ * get the message.
+ */
+const closeWindow = (pid: number): void => {
+  const script = `
+$ErrorActionPreference = 'Stop'
+Add-Type -Name Native -Namespace Lume -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
+[DllImport("user32.dll")]
+public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+[DllImport("user32.dll")]
+public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+'@
+$window = [IntPtr]::Zero
+do {
+  $window = [Lume.Native]::FindWindowEx([IntPtr]::Zero, $window, [NullString]::Value, 'Lume')
+  if ($window -eq [IntPtr]::Zero) { throw 'The window was not found' }
+  [uint32]$owner = 0
+  [void][Lume.Native]::GetWindowThreadProcessId($window, [ref]$owner)
+} until ($owner -eq ${pid})
+$WM_CLOSE = 0x10
+[void][Lume.Native]::PostMessage($window, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)`
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  execFileSync('powershell', ['-NoProfile', '-EncodedCommand', encoded])
+}
+
 /** WebView2 is Chromium: Playwright drives the app's own window through its debugging port. */
 export const launchApp = async (userDataDir: string, args: string[] = []): Promise<App> => {
   const port = await freePort()
@@ -76,7 +108,13 @@ export const launchApp = async (userDataDir: string, args: string[] = []): Promi
     const session = await context.newCDPSession(page)
     await session.send('Emulation.setFocusEmulationEnabled', { enabled: true })
     await page.getByRole('heading', { level: 1 }).waitFor()
-    return { page, userDataDir, close: () => close(browser) }
+    return {
+      page,
+      userDataDir,
+      close: () => close(browser),
+      closeWindow: () => closeWindow(child.pid!),
+      exitCode: () => child.exitCode
+    }
   } catch (error) {
     await close()
     throw error

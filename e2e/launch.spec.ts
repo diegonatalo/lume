@@ -84,6 +84,12 @@ test('leaving a folder in the middle of a run and coming back follows the run to
     await page.getByRole('button', { name: 'Aplicar', exact: true }).click()
     await expect(page.getByRole('progressbar')).toBeVisible()
 
+    // Closing the window now would stop it: the app asks.
+    app.closeWindow()
+    const question = page.getByRole('dialog', { name: 'Fechar o Lume?' })
+    await expect(question).toContainText('A aplicação do preset ainda não terminou.')
+    await question.getByRole('button', { name: 'Continuar no Lume' }).click()
+
     await launchAgain(userDataDir, [second])
     await expect(page.getByRole('heading', { level: 1, name: folderName(second) })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Aplicar', exact: true })).toBeVisible()

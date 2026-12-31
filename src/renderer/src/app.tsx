@@ -5,6 +5,7 @@ import { useZoom } from './hooks/use-zoom'
 import { call, messageOf } from './lib/api'
 import { on } from './lib/events'
 import { launchedFolder } from './lib/folders'
+import { CloseDialog } from './components/close-dialog'
 import { FolderScreen } from './components/folder-screen'
 import { DiscardDialog } from './components/discard-dialog'
 import { StartScreen } from './components/start-screen'
@@ -20,8 +21,25 @@ export const App = (): React.JSX.Element => {
   const [launching, setLaunching] = useState<string | null>(null)
   const unsaved = useRef(false)
   const onUnsavedChange = useCallback((value: boolean): void => {
+    if (unsaved.current === value) return
     unsaved.current = value
+    call('window_unsaved', { unsaved: value }).catch(() => {})
   }, [])
+
+  // The person asked to close the window, and this would be lost.
+  const [closing, setClosing] = useState<{ unsaved: boolean; applying: boolean } | null>(null)
+  useEffect(
+    () =>
+      on('window:close-requested', ({ applying }) => {
+        if (applying || unsaved.current) setClosing({ applying, unsaved: unsaved.current })
+        else call('window_close').catch(() => {})
+      }),
+    []
+  )
+  // Only once the question is on the screen: until then, the app lets the next try close it.
+  useEffect(() => {
+    if (closing) call('window_close_asked').catch(() => {})
+  }, [closing])
 
   useZoom()
 
@@ -62,7 +80,21 @@ export const App = (): React.JSX.Element => {
     call('presets_list').then(setPresets, () => setPresets([]))
   }, [])
 
-  if (!folder) return <StartScreen onOpen={setFolder} launchError={launchError} />
+  const closeDialog = closing && (
+    <CloseDialog
+      {...closing}
+      onLeave={() => call('window_close').catch(() => {})}
+      onStay={() => setClosing(null)}
+    />
+  )
+
+  if (!folder)
+    return (
+      <>
+        <StartScreen onOpen={setFolder} launchError={launchError} />
+        {closeDialog}
+      </>
+    )
   return (
     <>
       <FolderScreen
@@ -87,6 +119,7 @@ export const App = (): React.JSX.Element => {
           onKeep={() => setLaunching(null)}
         />
       )}
+      {closeDialog}
     </>
   )
 }
