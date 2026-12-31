@@ -90,8 +90,6 @@ unsafe extern "C" {
     ) -> c_int;
     fn vips_extract_band(input: *mut VipsImage, out: *mut *mut VipsImage, at: c_int, ...) -> c_int;
     fn vips_cast(input: *mut VipsImage, out: *mut *mut VipsImage, format: c_int, ...) -> c_int;
-    fn vips_premultiply(input: *mut VipsImage, out: *mut *mut VipsImage, ...) -> c_int;
-    fn vips_unpremultiply(input: *mut VipsImage, out: *mut *mut VipsImage, ...) -> c_int;
     fn vips_jpegsave_buffer(
         input: *mut VipsImage,
         data: *mut *mut c_void,
@@ -279,14 +277,9 @@ impl Image {
     }
 }
 
-/// How much damage a file may have and still be read.
-#[derive(Clone, Copy)]
-pub enum Tolerance {
-    /// Refuses errors: what a full edit accepts.
-    Errors = 2,
-    /// Refuses warnings too.
-    Warnings = 3,
-}
+/// How much damage a file may have and still be read, the same for every image made from it:
+/// errors are refused, warnings are not.
+const FAIL_ON_ERROR: c_int = 2;
 
 #[derive(Clone, Copy)]
 pub enum Size {
@@ -316,10 +309,8 @@ impl Size {
 }
 
 pub struct Decode {
-    pub tolerance: Tolerance,
     pub size: Size,
     pub gray: bool,
-    pub keep_alpha: bool,
 }
 
 /// An image file whose header was read.
@@ -358,7 +349,7 @@ impl Photo {
             }
             CStr::from_ptr(name).to_string_lossy().into_owned()
         };
-        let header = load(&path, Tolerance::Errors, Scale::None)?;
+        let header = load(&path, Scale::None)?;
         Ok(Self { path, loader, header })
     }
 
@@ -398,7 +389,8 @@ impl Photo {
         }
     }
 
-    /// The order of the steps is sharp's: another one changes the pixels.
+    /// The order of the steps is sharp's: another one changes the pixels. Only the alpha goes
+    /// earlier, before the resize.
     pub fn decode(&self, options: &Decode) -> Result<Picture> {
         let (turns, mirrored) = self.orientation();
         let sideways = turns % 2 == 1;
@@ -407,7 +399,7 @@ impl Photo {
         };
 
         let (x, y) = shrink(&self.header);
-        let mut image = load(&self.path, options.tolerance, self.scale_on_load(x.min(y)))?;
+        let mut image = load(&self.path, self.scale_on_load(x.min(y)))?;
         // What is left to shrink after the decoder did its part.
         let (x, y) = shrink(&image);
 
@@ -444,6 +436,11 @@ impl Photo {
         if options.gray {
             image = op!(vips_colourspace(image, space::B_W))?;
         }
+        // The color behind the transparency shows in the full edit: shrinking with the alpha would
+        // turn it black in the smaller images.
+        while image.bands() > 1 && image.has_alpha() {
+            image = op!(vips_extract_band(image, 0, c"n".as_ptr(), image.bands() - 1))?;
+        }
         if x != 1.0 || y != 1.0 {
             image = resize(image, x, y, options.gray)?;
         }
@@ -455,9 +452,6 @@ impl Photo {
         }
         if mirrored {
             image = op!(vips_flip(image, HORIZONTAL))?;
-        }
-        while !options.keep_alpha && image.bands() > 1 && image.has_alpha() {
-            image = op!(vips_extract_band(image, 0, c"n".as_ptr(), image.bands() - 1))?;
         }
         if matches!(image.space(), space::RGB16 | space::GREY16) {
             image = op!(vips_cast(image, USHORT))?;
@@ -482,14 +476,15 @@ impl Photo {
         Ok(Picture(image))
     }
 
-    /// JPEG and WebP decoders shrink while they read, which is much faster.
+    /// JPEG and WebP decoders shrink while they read, which is much faster. The WebP one drops the
+    /// color behind the transparency.
     fn scale_on_load(&self, shrink: f64) -> Scale {
         if self.loader.contains("Jpeg") {
             let by = [8, 4, 2].into_iter().find(|by| shrink >= f64::from(*by)).unwrap_or(1);
             // Leaves something for the resize, whose filter is better.
             let by = if by > 1 && shrink as c_int == by { by / 2 } else { by };
             if by > 1 { Scale::Jpeg(by) } else { Scale::None }
-        } else if self.loader.contains("Webp") && shrink > 1.0 {
+        } else if self.loader.contains("Webp") && shrink > 1.0 && !self.header.has_alpha() {
             Scale::Webp(1.0 / shrink)
         } else {
             Scale::None
@@ -503,8 +498,8 @@ enum Scale {
     Webp(c_double),
 }
 
-fn load(path: &CStr, tolerance: Tolerance, scale: Scale) -> Result<Image> {
-    let (path, fail_on) = (path.as_ptr(), tolerance as c_int);
+fn load(path: &CStr, scale: Scale) -> Result<Image> {
+    let (path, fail_on) = (path.as_ptr(), FAIL_ON_ERROR);
     let (access, on) = (c"access".as_ptr(), c"fail_on".as_ptr());
     // SAFETY: options these loaders have, with values of their types.
     Image::new(unsafe {
@@ -522,23 +517,12 @@ fn load(path: &CStr, tolerance: Tolerance, scale: Scale) -> Result<Image> {
     })
 }
 
-/// Transparent pixels must not bleed their hidden color into the others.
-fn resize(mut image: Image, x: f64, y: f64, linear: bool) -> Result<Image> {
+fn resize(image: Image, x: f64, y: f64, linear: bool) -> Result<Image> {
     const LINEAR: c_int = 1;
     const LANCZOS3: c_int = 5;
-    let (format, alpha) = (image.format(), image.has_alpha());
-    if alpha {
-        image = op!(vips_premultiply(image))?;
-        image = op!(vips_cast(image, format))?;
-    }
     let kernel = if linear { LINEAR } else { LANCZOS3 };
     let (vscale, key) = (c"vscale".as_ptr(), c"kernel".as_ptr());
-    image = op!(vips_resize(image, 1.0 / x, vscale, 1.0 / y, key, kernel))?;
-    if alpha {
-        image = op!(vips_unpremultiply(image))?;
-        image = op!(vips_cast(image, format))?;
-    }
-    Ok(image)
+    op!(vips_resize(image, 1.0 / x, vscale, 1.0 / y, key, kernel))
 }
 
 pub struct Jpeg {
