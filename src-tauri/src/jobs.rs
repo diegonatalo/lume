@@ -19,10 +19,10 @@ use time::macros::format_description;
 use crate::color::Compiled;
 use crate::error::{AppError, AppResult};
 use crate::files::{tmp_path, write_atomic};
-use crate::folders::folder_key;
+use crate::folders::{folder_key, folder_name};
 use crate::images::lume_mark;
 use crate::manifest::{Manifest, ManifestEntry, Pending};
-use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, validate_folder_name};
+use crate::naming::{MANIFEST_NAME, TMP_SUFFIX, name_key, validate_folder_name};
 use crate::plan::{
     OriginalsChoice, Plan, PlanInput, PlanPhoto, PresetRef, Task, plan, versioned_folder_name,
 };
@@ -200,6 +200,18 @@ fn output_failed(error: io::Error) -> AppError {
     }
 }
 
+/// A file of the output folder is there and could not be read now: there is no telling what the
+/// folder holds.
+fn output_unreadable(dir: &Path, error: &io::Error) -> AppError {
+    eprintln!("[jobs] cannot read the output folder: {error}");
+    let message = format!(
+        "Não foi possível ler a pasta de saída “{}”: um arquivo dela está em uso por outro \
+         programa ou sem permissão. Tente de novo em alguns instantes.",
+        folder_name(dir)
+    );
+    AppError::new("output-unreadable", message)
+}
+
 /// Why a photo could not be opened, for the person.
 fn describe_read(error: &io::Error) -> &'static str {
     match error.kind() {
@@ -283,31 +295,66 @@ impl Drop for Reservation {
 /// What is at `<folder>/<name>`.
 enum Output {
     Free,
-    Lume { manifest: Manifest, files: Vec<String> },
+    Lume {
+        manifest: Manifest,
+        files: Vec<String>,
+        /// What an interrupted run left half written.
+        leftovers: Vec<String>,
+    },
     Taken,
 }
 
-fn inspect_output(dir: &Path, preset: &Preset) -> io::Result<Output> {
+fn inspect_output(dir: &Path, preset: &Preset) -> AppResult<Output> {
     match dir.metadata() {
         Ok(info) if !info.is_dir() => return Ok(Output::Taken),
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Output::Free),
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     }
-    let manifest = fs::read_to_string(dir.join(MANIFEST_NAME)).ok();
-    let Some(mut manifest) = manifest.and_then(|text| Manifest::parse(&text)) else {
-        return Ok(Output::Taken);
+    let path = dir.join(MANIFEST_NAME);
+    let manifest = match fs::read_to_string(&path) {
+        Ok(text) => Manifest::parse(&text),
+        Err(e)
+            if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData)
+                || path.is_dir() =>
+        {
+            None
+        }
+        Err(e) => return Err(output_unreadable(dir, &e)),
     };
+    let Some(mut manifest) = manifest else { return Ok(Output::Taken) };
     if manifest.preset_id != preset.id {
         return Ok(Output::Taken);
     }
     // What an interrupted run wrote and did not record. The rest was never written, or is a file
     // someone else put there since.
     let mark = Some(preset.mark());
-    manifest.pending.retain(|p| lume_mark(&dir.join(&p.output)) == mark);
     let mut files = file_names(dir)?;
+    // Before the files never written leave `pending`: they are the ones with a `.tmp`.
+    let leftovers = leftovers(&manifest, &files);
+    for pending in std::mem::take(&mut manifest.pending) {
+        let path = dir.join(&pending.output);
+        match lume_mark(&path) {
+            Ok(found) if found == mark => manifest.pending.push(pending),
+            Err(ImageError::Io(e)) if e.kind() != io::ErrorKind::NotFound && !path.is_dir() => {
+                return Err(output_unreadable(dir, &e));
+            }
+            _ => {}
+        }
+    }
     files.retain(|name| name != MANIFEST_NAME && !name.ends_with(TMP_SUFFIX));
-    Ok(Output::Lume { manifest, files })
+    Ok(Output::Lume { manifest, files, leftovers })
+}
+
+/// The `.tmp` files of what Lume writes in this folder. Any other is of another program.
+fn leftovers(manifest: &Manifest, files: &[String]) -> Vec<String> {
+    let entries = manifest.entries.iter().map(|e| e.output.as_str());
+    let pending = manifest.pending.iter().map(|p| p.output.as_str());
+    let written: HashSet<_> = entries.chain(pending).chain([MANIFEST_NAME]).map(name_key).collect();
+    let ours = |file: &&String| {
+        file.strip_suffix(TMP_SUFFIX).is_some_and(|name| written.contains(&name_key(name)))
+    };
+    files.iter().filter(ours).cloned().collect()
 }
 
 fn file_names(dir: &Path) -> io::Result<Vec<String>> {
@@ -324,10 +371,12 @@ fn expected_outputs(manifest: &Manifest, tasks: &[Task]) -> Vec<Pending> {
     new.map(|t| Pending { source: t.source.clone(), output: t.output.clone() }).collect()
 }
 
-/// Removes `.tmp` leftovers of a run that was interrupted (app closed, crash).
-fn remove_leftovers(dir: &Path) -> io::Result<()> {
-    for name in file_names(dir)?.iter().filter(|n| n.ends_with(TMP_SUFFIX)) {
-        fs::remove_file(dir.join(name))?;
+fn remove_leftovers(dir: &Path, leftovers: &[String]) -> io::Result<()> {
+    for name in leftovers {
+        match fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -399,12 +448,6 @@ impl Jobs {
             });
         }
 
-        let output_dir = folder.join(&output_name);
-        let (manifest, files) = match inspect_output(&output_dir, preset)? {
-            Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
-            Output::Lume { manifest, files } => (Some(manifest), files),
-            Output::Free => (None, vec![]),
-        };
         let preset_ref = PresetRef {
             id: preset.id.clone(),
             version: preset.version,
@@ -412,6 +455,12 @@ impl Jobs {
         };
         let folder_names: Vec<_> =
             photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
+        let output_dir = folder.join(&output_name);
+        let (manifest, files, leftovers) = match inspect_output(&output_dir, preset)? {
+            Output::Taken => return Ok(JobStart::OutputTaken { output_name }),
+            Output::Lume { manifest, files, leftovers } => (Some(manifest), files, leftovers),
+            Output::Free => (None, vec![], vec![]),
+        };
         let planned = plan(&PlanInput {
             photos: &included,
             manifest: manifest.as_ref(),
@@ -433,7 +482,7 @@ impl Jobs {
         };
 
         fs::create_dir_all(&output_dir).map_err(output_failed)?;
-        remove_leftovers(&output_dir).map_err(output_failed)?;
+        remove_leftovers(&output_dir, &leftovers).map_err(output_failed)?;
         // Saved before the first photo: it claims the folder for Lume, even if the run is canceled
         // right away, and the files about to be written, even if the app is killed.
         let new = manifest.is_none();
@@ -1134,12 +1183,51 @@ mod tests {
     }
 
     #[test]
-    fn cleans_leftovers_of_an_interrupted_run() {
+    fn cleans_its_own_leftovers_of_an_interrupted_run_and_no_other_tmp() {
         let env = env();
         env.apply(&include(env.everything(), &["scene.jpg"]));
-        fs::write(env.out("gradient.jpg.tmp"), "half written").unwrap();
+        let mut manifest = env.manifest();
+        manifest.pending =
+            vec![Pending { source: "gradient.png".into(), output: "gradient.jpg".into() }];
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+        for name in ["scene.jpg.tmp", "gradient.jpg.tmp", ".lume.json.tmp"] {
+            fs::write(env.out(name), "half written").unwrap();
+        }
+        fs::write(env.out("report.docx.tmp"), "of another program").unwrap();
+        // Open in that program: it does not stop the run either.
+        let locked = lock(&env.out("report.docx.tmp"));
+        env.apply(&include(env.everything(), &["scene.jpg"]));
+        assert_eq!(env.outputs(), [".lume.json", "report.docx.tmp", "scene.jpg"]);
+        drop(locked);
+        assert_eq!(fs::read(env.out("report.docx.tmp")).unwrap(), b"of another program");
+    }
+
+    #[test]
+    fn asks_to_try_again_when_the_output_folder_cannot_be_read_now() {
+        let env = env();
         env.apply_all();
+        let request = env.everything();
+        let locked = lock(&env.out(MANIFEST_NAME));
+        let error = env.refused(&request).unwrap_err();
+        assert_eq!(error.code, "output-unreadable");
+        assert!(error.message.contains("dark-aesthetic"), "{error:?}");
+        drop(locked);
+        assert_eq!(counts(&env.apply(&request).2), [0, 0, 3, 0, 0]);
+
+        // The same for a photo written by a run that was killed: it is not a stranger's file.
+        let mut manifest = env.manifest();
+        manifest.entries.retain(|e| e.source != "scene.jpg");
+        manifest.pending = vec![Pending { source: "scene.jpg".into(), output: "scene.jpg".into() }];
+        fs::write(env.out(MANIFEST_NAME), manifest.to_json()).unwrap();
+        let locked = lock(&env.out("scene.jpg"));
+        assert_eq!(env.refused(&request).unwrap_err().code, "output-unreadable");
+        drop(locked);
+        assert_eq!(counts(&env.apply(&request).2), [1, 0, 2, 0, 0]);
         assert_eq!(env.outputs().len(), 4);
+
+        // What is there and is not a manifest is still the folder of someone else.
+        fs::write(env.out(MANIFEST_NAME), [0xff, 0xfe, 0x00]).unwrap();
+        assert!(matches!(env.refused(&request).unwrap(), JobStart::OutputTaken { .. }));
     }
 
     #[test]
@@ -1229,8 +1317,8 @@ mod tests {
 
         let env = env();
         env.apply(&include(env.everything(), &["scene.jpg"]));
-        fs::write(env.out("x.jpg.tmp"), "left over").unwrap();
-        let _locked = lock(&env.out("x.jpg.tmp"));
+        fs::write(env.out("scene.jpg.tmp"), "left over").unwrap();
+        let _locked = lock(&env.out("scene.jpg.tmp"));
         assert_eq!(env.refused(&env.everything()).unwrap_err().code, "output-failed");
         assert_eq!(env.jobs.current(env.dir.path()), None);
     }
