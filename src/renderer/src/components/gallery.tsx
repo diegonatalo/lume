@@ -6,7 +6,7 @@ import { PhotoCard } from './photo-card'
 type Props = {
   photos: GalleryPhoto[]
   selection: ReadonlySet<string>
-  onToggle: (name: string) => void
+  onSelect: (name: string, selected: boolean) => void
   onCompare: (photo: GalleryPhoto) => void
 }
 
@@ -15,7 +15,7 @@ const GAP = 12
 const CARD_TEXT = 72
 
 /** Virtualized grid: only the rows on screen (plus a few) are in the DOM. */
-export const Gallery = ({ photos, selection, onToggle, onCompare }: Props): React.JSX.Element => {
+export const Gallery = ({ photos, selection, onSelect, onCompare }: Props): React.JSX.Element => {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
 
@@ -69,7 +69,7 @@ export const Gallery = ({ photos, selection, onToggle, onCompare }: Props): Reac
                 selected={selection.has(photo.name)}
                 position={row.index * columns + i + 1}
                 total={photos.length}
-                onToggle={onToggle}
+                onSelect={onSelect}
                 onCompare={onCompare}
               />
             ))}

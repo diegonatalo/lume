@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import type { FolderView, PresetInfo } from '../../../shared/ipc'
 import type { JobRequest, JobStartResult, JobSummary } from '../../../shared/jobs'
@@ -6,12 +6,12 @@ import { call, messageOf } from '../lib/api'
 import { on } from '../lib/events'
 import { toFolderView } from '../lib/folders'
 import {
-  defaultSelection,
+  choose,
   describeFolderChange,
-  mergeSelection,
   selectedEdited,
   selectedInOrder,
-  toggle
+  selectionOf,
+  type Choices
 } from '../lib/selection'
 import { countLabel, summaryText, unreadableText } from '../lib/summary'
 import { Button } from './button'
@@ -58,7 +58,8 @@ export const FolderScreen = ({
   const [photos, setPhotos] = useState(folder.photos)
   const photosRef = useRef(photos)
   const [unreadable, setUnreadable] = useState(folder.unreadable)
-  const [selection, setSelection] = useState(() => defaultSelection(folder.photos))
+  const [choices, setChoices] = useState<Choices>(new Map())
+  const selection = useMemo(() => selectionOf(photos, choices), [photos, choices])
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
   const [starting, setStarting] = useState(false)
   const [job, setJob] = useState(folder.job)
@@ -104,7 +105,6 @@ export const FolderScreen = ({
       photosRef.current = view.photos
       setPhotos(view.photos)
       setUnreadable(view.unreadable)
-      setSelection((selected) => mergeSelection(before, selected, view.photos))
       const change = describeFolderChange(before, view.photos, view.unreadable)
       if (change) setStatus(change)
     })
@@ -218,7 +218,13 @@ export const FolderScreen = ({
     wasEditing.current = editing
   }, [editing])
 
-  const onToggle = useCallback((name: string) => setSelection((s) => toggle(s, name)), [])
+  const onSelect = useCallback(
+    (name: string, selected: boolean) => setChoices((c) => choose(c, [name], selected)),
+    []
+  )
+  // Also the ones that cannot be read now and may come back.
+  const selectAll = (selected: boolean): void =>
+    setChoices((c) => choose(c, [...photos.map((p) => p.name), ...unreadable], selected))
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
   const edited = selectedEdited(photos, selection)
 
@@ -298,10 +304,8 @@ export const FolderScreen = ({
             Editar preset
           </Button>
           <Button onClick={importCube}>Importar .cube</Button>
-          <Button onClick={() => setSelection(new Set(photos.map((p) => p.name)))}>
-            Marcar todas
-          </Button>
-          <Button onClick={() => setSelection(new Set())}>Desmarcar todas</Button>
+          <Button onClick={() => selectAll(true)}>Marcar todas</Button>
+          <Button onClick={() => selectAll(false)}>Desmarcar todas</Button>
           <Button ref={applyButton} variant="primary" aria-disabled={busy} onClick={() => start()}>
             {busy ? 'Aplicando…' : 'Aplicar'}
           </Button>
@@ -382,7 +386,7 @@ export const FolderScreen = ({
           (não nas subpastas).
         </p>
       ) : (
-        <Gallery photos={photos} selection={selection} onToggle={onToggle} onCompare={onCompare} />
+        <Gallery photos={photos} selection={selection} onSelect={onSelect} onCompare={onCompare} />
       )}
 
       {dialog?.kind === 'compare' && preset && (

@@ -8,7 +8,7 @@ type Props = {
   selected: boolean
   position: number
   total: number
-  onToggle: (name: string) => void
+  onSelect: (name: string, selected: boolean) => void
   onCompare: (photo: GalleryPhoto) => void
 }
 
@@ -17,7 +17,7 @@ export const PhotoCard = memo(function PhotoCard({
   selected,
   position,
   total,
-  onToggle,
+  onSelect,
   onCompare
 }: Props): React.JSX.Element {
   const id = `photo-${position}`
@@ -52,7 +52,7 @@ export const PhotoCard = memo(function PhotoCard({
             id={id}
             type="checkbox"
             checked={selected}
-            onChange={() => onToggle(photo.name)}
+            onChange={(event) => onSelect(photo.name, event.target.checked)}
             className="accent-glow-400 size-4 shrink-0"
           />
           <span className="sr-only">Incluir </span>

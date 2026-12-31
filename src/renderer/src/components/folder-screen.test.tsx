@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { Channel } from '@tauri-apps/api/core'
 import { mockIPC } from '@tauri-apps/api/mocks'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { PresetInfo } from '../../../shared/ipc'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ScannedPhoto } from '../../../shared/gallery'
+import type { PresetInfo, ScannedFolder } from '../../../shared/ipc'
 import type { JobRequest, JobStartResult } from '../../../shared/jobs'
 import { findPreset } from '../../../shared/presets'
 import { toFolderView } from '../lib/folders'
@@ -14,10 +16,13 @@ const preset: PresetInfo = { ...findPreset('dark-aesthetic')!, builtIn: true }
 /** The answers of the app to each `job_start`, in order, and what the page asked for. */
 let answers: JobStartResult[]
 let requests: JobRequest[]
+// The page subscribes once and keeps its channel.
+let events: Channel<unknown> | undefined
 
 beforeEach(() => {
   requests = []
   mockIPC((command, args) => {
+    if (command === 'events_subscribe') events = (args as { events: Channel<unknown> }).events
     if (command !== 'job_start') return null
     requests.push((args as { input: JobRequest }).input)
     return answers.shift()
@@ -26,9 +31,25 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-const show = (unreadable: string[] = []): void => {
-  const photo = { name: 'a.jpg', size: 1, hash: 'a'.repeat(64), lumeMark: null, dhash: null }
-  const folder = { path: 'C:\\fotos', name: 'fotos', photos: [photo], unreadable, job: null }
+/** The same content is an exact duplicate. */
+const photo = (name: string, content = 'a'): ScannedPhoto => ({
+  name,
+  size: 1,
+  hash: content.repeat(64),
+  lumeMark: null,
+  dhash: null
+})
+
+const fotos = (photos: ScannedPhoto[], unreadable: string[] = []): ScannedFolder => ({
+  path: 'C:\\fotos',
+  name: 'fotos',
+  photos,
+  unreadable,
+  job: null
+})
+
+const show = (unreadable: string[] = [], photos = [photo('a.jpg')]): void => {
+  const folder = fotos(photos, unreadable)
   render(
     <FolderScreen
       folder={toFolderView(folder)}
@@ -130,4 +151,48 @@ describe('applying when an original changed under the same name', () => {
 it('says that the copies leave without the data of the camera', () => {
   show()
   expect(screen.getByText(/sem data, câmera, localização e autoria/)).toBeInTheDocument()
+})
+
+describe('the selection when the folder changes on disk', () => {
+  const [a, copy, c] = [photo('a.jpg', '1'), photo('b.jpg', '1'), photo('c.jpg', '2')]
+
+  // The gallery only draws the rows that fit, and jsdom has no layout.
+  beforeEach(() => {
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(2000)
+    answers = [{ kind: 'started', jobId: 'j1', outputName: 'dark-aesthetic', total: 1, skipped: 0 }]
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const change = (photos: ScannedPhoto[], unreadable: string[] = []): void =>
+    act(() => events?.onmessage({ event: 'folder:changed', payload: fotos(photos, unreadable) }))
+
+  const applied = async (): Promise<string[]> => {
+    await userEvent.click(screen.getByRole('button', { name: 'Aplicar' }))
+    return requests[0].include
+  }
+
+  it('applies to the copy that is left when the marked one is deleted', async () => {
+    show([], [a, copy, c])
+    expect(screen.getByRole('checkbox', { name: /b.jpg$/ })).not.toBeChecked()
+    change([copy, c])
+    expect(screen.getByRole('checkbox', { name: /b.jpg$/ })).toBeChecked()
+    expect(await applied()).toEqual(['b.jpg', 'c.jpg'])
+  })
+
+  it('never applies to a photo the person unmarked and that could not be read for a while', async () => {
+    show([], [a, c])
+    await userEvent.click(screen.getByRole('checkbox', { name: /a.jpg$/ }))
+    change([c], ['a.jpg'])
+    change([a, c])
+    expect(screen.getByRole('checkbox', { name: /a.jpg$/ })).not.toBeChecked()
+    expect(await applied()).toEqual(['c.jpg'])
+  })
+
+  it('counts a photo that cannot be read now in "Desmarcar todas"', async () => {
+    show([], [a, c])
+    change([c], ['a.jpg'])
+    await userEvent.click(screen.getByRole('button', { name: 'Desmarcar todas' }))
+    change([a, c])
+    expect(screen.getByText('2 fotos · 0 selecionadas')).toBeInTheDocument()
+  })
 })

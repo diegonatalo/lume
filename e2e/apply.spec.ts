@@ -164,8 +164,15 @@ test('follows photos added and removed while the folder is open', async ({
   await expect(page.getByRole('checkbox', { name: 'Incluir nova.png' })).toBeChecked()
   await expect(page.getByRole('checkbox', { name: 'Incluir gradient.png' })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
-  // gradient.png left, so its copy outra.png is no longer a duplicate, but it stays as it was.
+  // gradient.png left, so its copy outra.png is the only one now, and starts marked as any other.
   await expect(card(page, 'outra.png').getByText(/Duplicada/)).toHaveCount(0)
-  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).not.toBeChecked()
-  await expect(page.getByText('6 fotos · 3 selecionadas')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir outra.png' })).toBeChecked()
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+
+  // Out of the folder for a moment (another program saving it), the photo comes back as it was.
+  rmSync(join(photoDir, 'tones.webp'))
+  await expect(page.getByText('5 fotos · 4 selecionadas')).toBeVisible()
+  copyFileSync(join(SOURCES, 'tones.webp'), join(photoDir, 'tones.webp'))
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
 })
