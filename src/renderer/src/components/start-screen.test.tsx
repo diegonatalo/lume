@@ -16,6 +16,17 @@ const show = (used: number, left = 0): void => {
   render(<StartScreen onOpen={() => {}} />)
 }
 
+it('does not show a canceled folder as an error', async () => {
+  mockIPC((command) => {
+    if (command === 'folder_pick') throw { code: 'open-canceled', message: 'Leitura cancelada.' }
+    return command === 'previews_usage' ? 0 : []
+  })
+  render(<StartScreen onOpen={() => {}} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Escolher pasta' }))
+  expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+})
+
 describe('the previews on disk', () => {
   it('shows how much they take and clears them', async () => {
     show(340_000_000)

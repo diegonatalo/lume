@@ -45,6 +45,15 @@ describe('compilePreset with a cube', () => {
     expect(g).toBeCloseTo(b, 5)
   })
 
+  it('has a rough version, close enough to follow a slider', () => {
+    const soft = ([r, g, b]: Rgb): Rgb => [r ** 0.8, g * g, (b + r) / 2]
+    const cube = { ...compileLut(soft, 65), domainMin: [0, 0, 0], domainMax: [1, 1, 1] } as CubeLut
+    const { lut } = compilePreset({ operations: [] }, cube, true)
+    expect(lut.size).toBe(33)
+    const c: Rgb = [0.8, 0.21, 0.4]
+    sampleLut(lut, ...c).forEach((v, k) => expect(v).toBeCloseTo(soft(c)[k], 2))
+  })
+
   // The same case as in `src-tauri/src/color.rs`.
   it.each([
     [2, 33],

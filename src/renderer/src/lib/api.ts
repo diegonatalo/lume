@@ -26,5 +26,9 @@ export const call = async <C extends keyof LumeCommands>(
   }
 }
 
+/** The person gave up on opening a folder, or opened another one: not a failure. */
+export const wasCanceled = (error: unknown): boolean =>
+  error instanceof ApiError && error.code === 'open-canceled'
+
 export const messageOf = (error: unknown): string =>
   error instanceof ApiError ? error.message : 'Algo deu errado. Tente de novo.'

@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -64,6 +65,21 @@ impl PresetStore {
         }
     }
 
+    /// Names (without `.json`) of the files in the presets folder, in lower case, as Windows
+    /// compares them. Also of the ones that are not valid presets or cannot be read now.
+    fn file_ids(&self) -> io::Result<HashSet<String>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
+            entries => entries?,
+        };
+        let mut ids = HashSet::new();
+        for entry in entries {
+            let name = entry?.file_name().to_string_lossy().to_lowercase();
+            ids.extend(name.strip_suffix(".json").map(str::to_owned));
+        }
+        Ok(ids)
+    }
+
     fn user_presets(&self) -> Vec<Preset> {
         let read = |entry: fs::DirEntry| {
             let name = entry.file_name().into_string().ok()?;
@@ -118,6 +134,11 @@ impl PresetStore {
     /// renaming keeps the version.
     pub fn save(&self, draft: PresetDraft) -> AppResult<StoredPreset> {
         let _writing = self.writing.lock().unwrap();
+        self.write(draft)
+    }
+
+    /// `save`, for who already holds `writing`.
+    fn write(&self, draft: PresetDraft) -> AppResult<StoredPreset> {
         let user = self.user_presets();
         let (id, current) = match draft.id {
             Some(id) if is_built_in(&id) => {
@@ -131,8 +152,9 @@ impl PresetStore {
                 (id, Some(current))
             }
             None => {
-                let taken: HashSet<_> =
-                    built_in().iter().chain(&user).map(|p| p.id.as_str()).collect();
+                let files = self.file_ids()?;
+                let app = built_in().iter().map(|p| p.id.as_str());
+                let taken = app.chain(files.iter().map(String::as_str)).collect();
                 (unique_id(&slugify(&draft.name), &taken), None)
             }
         };
@@ -169,7 +191,24 @@ impl PresetStore {
         }
         // Only a listed preset: the id never becomes a path of its own.
         let preset = self.user_presets().into_iter().find(|p| p.id == id).ok_or_else(unknown)?;
-        Ok(fs::remove_file(self.dir.join(format!("{}.json", preset.id)))?)
+        fs::remove_file(self.dir.join(format!("{}.json", preset.id)))?;
+        if let Some(cube) = &preset.cube
+            && self.is_unused(&cube.sha256)
+            && let Err(e) = fs::remove_file(self.cube_path(&cube.sha256))
+        {
+            eprintln!("[presets] cannot remove the LUT: {e}");
+        }
+        Ok(())
+    }
+
+    /// Whether no preset uses this LUT. False when there is no telling: a file of the folder that
+    /// was not read may be a preset that does.
+    fn is_unused(&self, hash: &str) -> bool {
+        let Ok(files) = self.file_ids() else { return false };
+        let presets = self.user_presets();
+        let read: HashSet<_> = presets.iter().map(|p| p.id.to_lowercase()).collect();
+        let used = |p: &Preset| p.cube.as_ref().is_some_and(|c| c.sha256 == hash);
+        files.is_subset(&read) && !presets.iter().any(used)
     }
 
     fn cube_path(&self, hash: &str) -> PathBuf {
@@ -186,6 +225,8 @@ impl PresetStore {
         let text = String::from_utf8_lossy(&bytes);
         let cube = parse_cube(&text).map_err(|reason| AppError::new("invalid-cube", reason))?;
         let hash = sha256(text.as_bytes());
+        // Until the preset is saved, or deleting another one could take the LUT away.
+        let _writing = self.writing.lock().unwrap();
         let stored = self.cube_path(&hash);
         fs::create_dir_all(self.dir.join("cubes"))?;
         write_atomic(&stored, text.as_bytes())?;
@@ -193,7 +234,7 @@ impl PresetStore {
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let name = cut(cube.title.unwrap_or(stem).trim(), 60);
-        self.save(PresetDraft {
+        self.write(PresetDraft {
             id: None,
             name: if name.trim().is_empty() { "LUT importada".into() } else { name },
             description: cut(&format!("LUT importada de {file}."), 200),
@@ -235,7 +276,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::files::test_support::names;
+    use crate::files::test_support::{lock, names};
     use crate::presets::{Operation, Vignette};
 
     fn setup() -> (tempfile::TempDir, PresetStore) {
@@ -337,6 +378,21 @@ mod tests {
         assert_eq!(names(&presets).len(), 4);
     }
 
+    #[test]
+    fn never_writes_a_new_preset_over_a_file_it_could_not_read() {
+        let (dir, store) = setup();
+        let presets = dir.path().join("presets");
+        let saved = store.save(draft()).unwrap().preset;
+        fs::write(presets.join("Noite-Azul-2.json"), "from a newer version").unwrap();
+        // In use by another program for a moment: out of the list, not gone.
+        let locked = lock(&presets.join("noite-azul.json"));
+        assert_eq!(store.save(draft()).unwrap().preset.id, "noite-azul-3");
+        drop(locked);
+        assert_eq!(store.find("noite-azul").unwrap(), saved);
+        let newer = fs::read_to_string(presets.join("Noite-Azul-2.json")).unwrap();
+        assert_eq!(newer, "from a newer version");
+    }
+
     fn cube_file(dir: &tempfile::TempDir, title: &str) -> PathBuf {
         let path = dir.path().join("look.cube");
         let nodes = "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
@@ -356,6 +412,37 @@ mod tests {
         assert_eq!(names(&stored), [format!("{}.cube", cube.sha256)]);
         assert_eq!(store.load_cube(&cube.sha256).unwrap().lut.size, 2);
         assert!(store.compile(&saved).is_ok());
+    }
+
+    #[test]
+    fn deletes_the_lut_with_the_last_preset_that_uses_it() {
+        let (dir, store) = setup();
+        let first = store.import_cube(&cube_file(&dir, "TITLE \"X\"\n")).unwrap().preset;
+        let second = store.import_cube(&cube_file(&dir, "TITLE \"X\"\n")).unwrap().preset;
+        let other = store.import_cube(&cube_file(&dir, "TITLE \"Y\"\n")).unwrap().preset;
+        let hash = |p: &Preset| p.cube.clone().unwrap().sha256;
+        assert_eq!(hash(&first), hash(&second));
+        store.remove(&first.id).unwrap();
+        assert!(store.compile(&second).is_ok());
+        store.remove(&second.id).unwrap();
+        let cubes = dir.path().join("presets").join("cubes");
+        assert_eq!(names(&cubes), [format!("{}.cube", hash(&other))]);
+    }
+
+    #[test]
+    fn keeps_the_lut_while_a_preset_cannot_be_read() {
+        let (dir, store) = setup();
+        let presets = dir.path().join("presets");
+        let saved = store.import_cube(&cube_file(&dir, "")).unwrap().preset;
+        let same = store.import_cube(&cube_file(&dir, "")).unwrap().preset;
+        let locked = lock(&presets.join(format!("{}.json", same.id)));
+        store.remove(&saved.id).unwrap();
+        drop(locked);
+        assert!(store.compile(&store.find(&same.id).unwrap()).is_ok());
+
+        fs::write(presets.join("newer.json"), "from a newer version").unwrap();
+        store.remove(&same.id).unwrap();
+        assert_eq!(names(&presets.join("cubes")).len(), 1);
     }
 
     #[test]

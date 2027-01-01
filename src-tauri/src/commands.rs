@@ -183,6 +183,12 @@ pub async fn folder_launch(app: App<'_>) -> AppResult<Option<FolderView>> {
     blocking(app, |app| app.open_launched()).await
 }
 
+/// Gives up on the folder being opened, if any.
+#[tauri::command]
+pub fn folder_cancel(app: App) {
+    app.cancel_opening();
+}
+
 #[tauri::command]
 pub fn folder_close(app: App) {
     app.close();

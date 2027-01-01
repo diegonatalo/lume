@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FolderView, PresetInfo } from '../../shared/ipc'
 import type { JobSummary } from '../../shared/jobs'
 import { useZoom } from './hooks/use-zoom'
-import { call, messageOf } from './lib/api'
+import { call, messageOf, wasCanceled } from './lib/api'
 import { on } from './lib/events'
 import { launchedFolder } from './lib/folders'
+import type { Reading } from './lib/summary'
 import { CloseDialog } from './components/close-dialog'
 import { FolderScreen } from './components/folder-screen'
 import { DiscardDialog } from './components/discard-dialog'
@@ -14,7 +15,18 @@ export const App = (): React.JSX.Element => {
   const [folder, setFolder] = useState<FolderView | null>(null)
   const [presets, setPresets] = useState<PresetInfo[]>([])
   const [launchError, setLaunchError] = useState('')
-  const clearLaunchError = useCallback((): void => setLaunchError(''), [])
+  const [reading, setReading] = useState<Reading>(null)
+  useEffect(() => on('folder:reading', setReading), [])
+  useEffect(() => on('folder:read', ({ canceled }) => setReading(canceled ? 'canceled' : null)), [])
+  const cancelReading = (): void => {
+    if (reading !== null && reading !== 'canceled') setReading({ ...reading, canceling: true })
+    call('folder_cancel').catch(() => {})
+  }
+  /** What another launch left to say: why it could not be opened, or that it was canceled. */
+  const clearLaunchError = useCallback((): void => {
+    setLaunchError('')
+    setReading((r) => (r === 'canceled' ? null : r))
+  }, [])
   // Kept here because a run can finish while no folder screen is listening to it.
   const finishedJobs = useRef(new Map<string, JobSummary>())
 
@@ -54,7 +66,9 @@ export const App = (): React.JSX.Element => {
         setLaunchError('')
         setFolder(view)
       },
-      (error) => setLaunchError(messageOf(error))
+      (error) => {
+        if (!wasCanceled(error)) setLaunchError(messageOf(error))
+      }
     )
   }, [])
 
@@ -94,6 +108,8 @@ export const App = (): React.JSX.Element => {
       <>
         <StartScreen
           onOpen={setFolder}
+          reading={reading}
+          onCancelReading={cancelReading}
           launchError={launchError}
           onClearLaunchError={clearLaunchError}
         />
@@ -109,6 +125,8 @@ export const App = (): React.JSX.Element => {
         finishedJobs={finishedJobs}
         onPresetsChanged={reloadPresets}
         onUnsavedChange={onUnsavedChange}
+        reading={reading}
+        onCancelReading={cancelReading}
         launchError={launchError}
         onClearLaunchError={clearLaunchError}
         onClose={() => {

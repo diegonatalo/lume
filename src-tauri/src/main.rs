@@ -127,6 +127,7 @@ fn main() {
             commands::folder_forget,
             commands::folder_reveal,
             commands::folder_launch,
+            commands::folder_cancel,
             commands::folder_close,
             commands::previews_usage,
             commands::previews_clear,

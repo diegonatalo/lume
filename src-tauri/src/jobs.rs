@@ -176,6 +176,8 @@ const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
 const GONE: &str = "A foto não está mais na pasta.";
 const UNREADABLE: &str = "Sem permissão para ler esta foto ou ela está em uso por outro programa.";
 
+const CLOUD: &str = "A foto está só na nuvem. Baixe-a e aplique de novo.";
+
 /// Windows: another program has the file open.
 fn is_locked(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(32 | 33))
@@ -409,6 +411,15 @@ fn remove_leftovers(dir: &Path, leftovers: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the output folder. True if it was not there.
+fn make_folder(dir: &Path) -> io::Result<bool> {
+    match fs::create_dir(dir) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn now() -> String {
     let format =
         format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
@@ -457,7 +468,7 @@ impl Jobs {
 
         // Before anything slow, so a double click cannot start two runs.
         let reservation = self.reserve(folder)?;
-        let Scan { photos, unreadable } = scan()?;
+        let Scan { photos, unreadable, cloud_only } = scan()?;
         let by_name: HashMap<_, _> = photos.iter().map(|p| (p.name.as_str(), p)).collect();
         let mut seen = HashSet::new();
         let (mut included, mut failed) = (vec![], vec![]);
@@ -465,7 +476,11 @@ impl Jobs {
             if let Some(photo) = by_name.get(name.as_str()) {
                 included.push(PlanPhoto { name: photo.name.clone(), hash: photo.hash.clone() });
             } else {
-                let message = if unreadable.contains(name) { UNREADABLE } else { GONE };
+                let message = match name {
+                    name if unreadable.contains(name) => UNREADABLE,
+                    name if cloud_only.contains(name) => CLOUD,
+                    _ => GONE,
+                };
                 failed.push(JobFailure { name: name.clone(), message: message.into() });
             }
         }
@@ -474,7 +489,8 @@ impl Jobs {
                 AppError::new("nothing-selected", "Nenhuma foto selecionada.")
             } else {
                 let message = "Nenhuma das fotos selecionadas pôde ser lida. Veja se elas \
-                    continuam na pasta e se não estão em uso por outro programa.";
+                    continuam na pasta, se não estão só na nuvem e se não estão em uso por outro \
+                    programa.";
                 AppError::new("nothing-readable", message)
             });
         }
@@ -484,8 +500,8 @@ impl Jobs {
             version: preset.version,
             params_hash: preset.params_hash(),
         };
-        let folder_names: Vec<_> =
-            photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
+        let read = photos.iter().map(|p| p.name.clone());
+        let folder_names: Vec<_> = read.chain(unreadable).chain(cloud_only).collect();
         let output_name = match named {
             Some(name) => name.to_owned(),
             None => new_folder_name(folder, preset, &preset_ref, &folder_names)?,
@@ -520,7 +536,7 @@ impl Jobs {
             }
         };
 
-        fs::create_dir_all(&output_dir).map_err(output_failed)?;
+        let made = make_folder(&output_dir).map_err(output_failed)?;
         remove_leftovers(&output_dir, &leftovers).map_err(output_failed)?;
         // Saved before the first photo: it claims the folder for Lume, even if the run is canceled
         // right away, and the files about to be written, even if the app is killed.
@@ -532,7 +548,14 @@ impl Jobs {
             let saved =
                 write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes());
             match saved {
-                Err(e) if new => return Err(output_failed(e)),
+                Err(e) if new => {
+                    // Without a manifest, the next try would take the folder for someone else's.
+                    // Only an empty folder is removed.
+                    if made && let Err(e) = fs::remove_dir(&output_dir) {
+                        eprintln!("[jobs] cannot remove the new output folder: {e}");
+                    }
+                    return Err(output_failed(e));
+                }
                 // Another program has it open: the run saves it again after each photo.
                 Err(e) => eprintln!("[jobs] manifest write failed: {e}"),
                 Ok(()) => {}
@@ -790,7 +813,7 @@ mod tests {
     use std::sync::mpsc::Sender;
 
     use super::*;
-    use crate::files::test_support::{lock, names, source};
+    use crate::files::test_support::{lock, names, set_cloud_only, source};
     use crate::images::facts;
     use crate::presets::{Operation, built_in};
     use crate::scan::Scanner;
@@ -1097,6 +1120,49 @@ mod tests {
         assert!(matches!(other.refused(&request).unwrap(), JobStart::OutputTaken { .. }));
     }
 
+    /// While it lives, no file can be made in the folders inside `dir`; folders can.
+    struct NoNewFiles<'a>(&'a Path);
+
+    impl<'a> NoNewFiles<'a> {
+        const EVERYONE: &'static str = "*S-1-1-0";
+
+        fn inside(dir: &'a Path) -> Self {
+            Self::icacls(dir, &["/deny", &format!("{}:(CI)(IO)(WD)", Self::EVERYONE)]);
+            Self(dir)
+        }
+
+        fn icacls(dir: &Path, args: &[&str]) {
+            let done = std::process::Command::new("icacls").arg(dir).args(args).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        }
+    }
+
+    impl Drop for NoNewFiles<'_> {
+        fn drop(&mut self) {
+            Self::icacls(self.0, &["/remove:d", Self::EVERYONE]);
+        }
+    }
+
+    #[test]
+    fn leaves_no_folder_behind_when_the_first_manifest_cannot_be_written() {
+        let env = env();
+        let blocked = NoNewFiles::inside(env.dir.path());
+        assert_eq!(env.refused(&env.everything()).unwrap_err().code, "output-failed");
+        assert!(!env.out("").exists());
+        drop(blocked);
+        assert_eq!(counts(&env.apply_all()), [3, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn removes_only_a_folder_it_just_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("new");
+        assert!(make_folder(&new).unwrap());
+        assert!(!make_folder(&new).unwrap());
+        fs::write(dir.path().join("file"), "x").unwrap();
+        assert!(make_folder(&dir.path().join("file")).is_err());
+    }
+
     #[test]
     fn asks_when_the_folder_holds_another_preset_version_then_honors_the_choice() {
         let env = env();
@@ -1345,20 +1411,25 @@ mod tests {
     #[test]
     fn accounts_for_every_photo_asked_for_even_the_ones_it_could_not_read() {
         let env = env();
-        let names = ["gradient.png", "scene.jpg", "gone.jpg"];
+        let names = ["gradient.png", "scene.jpg", "tones.webp", "gone.jpg"];
         let request = include(env.everything(), &names);
         let locked = lock(&env.dir.path().join("scene.jpg"));
+        set_cloud_only(&env.dir.path().join("tones.webp"), true);
         let summary = env.apply(&request).2;
-        assert_eq!(counts(&summary), [1, 0, 0, 2, 0]);
+        assert_eq!(counts(&summary), [1, 0, 0, 3, 0]);
         let failed =
             |name: &str, message: &str| JobFailure { name: name.into(), message: message.into() };
-        assert_eq!(summary.failed, [failed("scene.jpg", UNREADABLE), failed("gone.jpg", GONE)]);
+        let scene = failed("scene.jpg", UNREADABLE);
+        let tones = failed("tones.webp", CLOUD);
+        assert_eq!(summary.failed, [scene, tones, failed("gone.jpg", GONE)]);
+
+        set_cloud_only(&env.dir.path().join("tones.webp"), false);
 
         // None at all: nothing runs.
         let alone = include(env.everything(), &["scene.jpg"]);
         assert_eq!(env.refused(&alone).unwrap_err().code, "nothing-readable");
         drop(locked);
-        assert_eq!(counts(&env.apply(&request).2), [1, 0, 1, 1, 0]);
+        assert_eq!(counts(&env.apply(&request).2), [2, 0, 1, 1, 0]);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobSummary } from '../../../shared/jobs'
-import { countLabel, joinList, sizeText, summaryText } from './summary'
+import { cloudOnlyText, countLabel, joinList, sizeText, summaryText } from './summary'
 
 const base: JobSummary = {
   jobId: 'x',
@@ -47,6 +47,15 @@ describe('summaryText', () => {
         failed: [{ name: 'a', message: 'm' }]
       })
     ).toBe('Cancelado: 1 foto editada e 1 com erro. 4 ficaram para depois.')
+  })
+})
+
+describe('cloudOnlyText', () => {
+  it('pluralizes', () => {
+    expect(cloudOnlyText(1)).toMatch(/^1 foto está só na nuvem .* baixe-a .* ela entra na lista\.$/)
+    expect(cloudOnlyText(3)).toMatch(
+      /^3 fotos estão só na nuvem .* baixe-as .* elas entram na lista\.$/
+    )
   })
 })
 

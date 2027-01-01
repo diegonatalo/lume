@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { FolderView, RecentFolder } from '../../../shared/ipc'
-import { call, messageOf } from '../lib/api'
+import { call, messageOf, wasCanceled } from '../lib/api'
 import { openFolder, pickFolder } from '../lib/folders'
-import { sizeText } from '../lib/summary'
+import { readingText, sizeText, type Reading } from '../lib/summary'
 import { Button } from './button'
+import { ReadingProgress } from './reading-progress'
 
 type Props = {
   onOpen: (folder: FolderView) => void
+  /** The folder being opened, by this screen or by another launch. */
+  reading?: Reading
+  onCancelReading?: () => void
   /** Why the folder the app was launched with could not be opened. */
   launchError?: string
   /** The person moved on: that error is over. */
@@ -15,6 +19,8 @@ type Props = {
 
 export const StartScreen = ({
   onOpen,
+  reading = null,
+  onCancelReading = () => {},
   launchError = '',
   onClearLaunchError
 }: Props): React.JSX.Element => {
@@ -47,7 +53,7 @@ export const StartScreen = ({
       if (folder) onOpen(folder)
     } catch (e) {
       setStatus('')
-      setError(messageOf(e))
+      if (!wasCanceled(e)) setError(messageOf(e))
     } finally {
       setBusy(false)
     }
@@ -96,8 +102,11 @@ export const StartScreen = ({
             Escolher pasta
           </Button>
           <p role="status" className="text-ink-300 text-sm">
-            {status}
+            {readingText(reading) || status}
           </p>
+        </div>
+        <div className="mt-3 empty:hidden">
+          <ReadingProgress reading={reading} onCancel={onCancelReading} focusAfter="pick-folder" />
         </div>
         <p role="alert" className="mt-3 text-sm text-red-300">
           {launchError || error}

@@ -8,13 +8,19 @@ use tauri::Url;
 use crate::folders::normalize;
 use crate::naming::is_input_image;
 
+/// Explorer's menu on a drive runs `lume.exe "D:\"`, and Windows reads `\"` as a quote of the
+/// argument: it arrives as `D:"`. No path has a quote.
+fn with_last_separator(arg: &str) -> String {
+    arg.strip_suffix('"').map_or_else(|| arg.to_owned(), |path| format!("{path}\\"))
+}
+
 /// Switches (`--...`) are ignored.
 pub fn path_from_args(args: &[String], cwd: &Path) -> Option<PathBuf> {
     let candidate = args.iter().skip(1).find(|a| !a.is_empty() && !a.starts_with('-'))?;
     if candidate.to_lowercase().starts_with("file://") {
         return Url::parse(candidate).ok()?.to_file_path().ok().map(|p| normalize(&p));
     }
-    Some(normalize(&cwd.join(candidate)))
+    Some(normalize(&cwd.join(with_last_separator(candidate))))
 }
 
 /// The folder to open for a launch path: the folder itself, or the folder of
@@ -41,6 +47,13 @@ mod tests {
         assert_eq!(from(&["lume.exe", r"D:\Fotos\praia"]), Some(r"D:\Fotos\praia".into()));
         assert_eq!(from(&["lume.exe", "fotos"]), Some(r"C:\trabalho\fotos".into()));
         assert_eq!(from(&["lume.exe"]), None);
+    }
+
+    #[test]
+    fn opens_a_drive_from_the_menu_of_explorer() {
+        assert_eq!(from(&["lume.exe", "D:\""]), Some(r"D:\".into()));
+        assert_eq!(from(&["lume.exe", "\\\\servidor\\fotos\""]), Some(r"\\servidor\fotos\".into()));
+        assert_eq!(from(&["lume.exe", r"D:\"]), Some(r"D:\".into()));
     }
 
     #[test]

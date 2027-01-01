@@ -27,6 +27,7 @@ const view = (path: string, job: ScannedFolder['job'] = null): ScannedFolder => 
   name: path,
   photos: [],
   unreadable: [],
+  cloudOnly: [],
   job
 })
 
@@ -35,6 +36,9 @@ let events: Channel<unknown> | undefined
 const emit = (event: string, payload?: unknown): void => events?.onmessage({ event, payload })
 let launched: ScannedFolder | null
 let launchError: { code: string; message: string } | null
+/** Holds the answer about the launched folder until it is called, when set. */
+let hold: Promise<void> | null
+let canceled = 0
 let launches = 0
 /** What the page said about closing the window, in order. */
 let closing: string[]
@@ -42,6 +46,8 @@ let closing: string[]
 beforeEach(() => {
   launches = 0
   launchError = null
+  hold = null
+  canceled = 0
   closing = []
   mockIPC((command, args) => {
     if (command.startsWith('window_')) {
@@ -51,10 +57,14 @@ beforeEach(() => {
     }
     if (command === 'events_subscribe') events = (args as { events: Channel<unknown> }).events
     if (command === 'presets_list') return [{ ...findPreset('dark-aesthetic')!, builtIn: true }]
+    if (command === 'folder_cancel') canceled++
     if (command !== 'folder_launch') return []
     launches++
-    if (launchError) throw launchError
-    return launched
+    const answer = (): ScannedFolder | null => {
+      if (launchError) throw launchError
+      return launched
+    }
+    return hold ? hold.then(answer) : answer()
   })
 })
 
@@ -239,5 +249,68 @@ describe('another folder launched while a preset is being edited', () => {
     await launch(view('fotos'))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('slider', { name: 'Contraste' })).toHaveValue('0.3')
+  })
+})
+
+describe('a folder that takes long to open', () => {
+  const read = (done: number): void =>
+    act(() => emit('folder:reading', { name: 'praia', done, total: 900 }))
+  /** The person launches it; the returned function is the answer of the app. */
+  const launchSlow = async (): Promise<() => Promise<void>> => {
+    let answer = (): void => {}
+    hold = new Promise((done) => (answer = done))
+    await launch(view('praia'))
+    return () => act(async () => answer())
+  }
+  const cancel = (): HTMLElement | null =>
+    screen.queryByRole('button', { name: 'Cancelar leitura' })
+  const status = (): HTMLElement => screen.getByRole('status')
+
+  it('shows the progress on the first screen, until it opens', async () => {
+    launched = null
+    render(<App />)
+    await act(async () => {})
+    const answer = await launchSlow()
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    read(12)
+    expect(status()).toHaveTextContent('Lendo as fotos da pasta “praia”…')
+    expect(screen.getByText('12 de 900')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Progresso da leitura' })).toHaveValue(12)
+    act(() => emit('folder:read', { canceled: false }))
+    await answer()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('praia')
+    expect(screen.queryByRole('progressbar')).toBeNull()
+  })
+
+  it.each(['the first screen', 'another folder'])('can be canceled from %s', async (place) => {
+    launched = null
+    render(<App />)
+    await act(async () => {})
+    const inFolder = place === 'another folder'
+    if (inFolder) await launch(view('fotos'))
+    const answer = await launchSlow()
+    read(12)
+    await userEvent.click(cancel()!)
+    expect(canceled).toBe(1)
+    expect(status()).toHaveTextContent('Cancelando…')
+    await userEvent.click(cancel()!)
+    expect(canceled).toBe(1)
+
+    launchError = { code: 'open-canceled', message: 'Leitura cancelada.' }
+    act(() => emit('folder:read', { canceled: true }))
+    await answer()
+    expect(cancel()).toBeNull()
+    expect(status()).toHaveTextContent('Leitura cancelada.')
+    // It was the person who wanted it: not an error.
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement()
+    const after = inFolder
+      ? screen.getByRole('heading', { level: 1, name: 'fotos' })
+      : screen.getByRole('button', { name: 'Escolher pasta' })
+    expect(after).toHaveFocus()
+
+    await userEvent.click(
+      inFolder ? apply() : screen.getByRole('button', { name: 'Escolher pasta' })
+    )
+    expect(status()).not.toHaveTextContent('cancelada')
   })
 })

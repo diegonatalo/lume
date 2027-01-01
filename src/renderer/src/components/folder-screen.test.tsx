@@ -40,16 +40,25 @@ const photo = (name: string, content = 'a'): ScannedPhoto => ({
   dhash: null
 })
 
-const fotos = (photos: ScannedPhoto[], unreadable: string[] = []): ScannedFolder => ({
+const fotos = (
+  photos: ScannedPhoto[],
+  unreadable: string[] = [],
+  cloudOnly: string[] = []
+): ScannedFolder => ({
   path: 'C:\\fotos',
   name: 'fotos',
   photos,
   unreadable,
+  cloudOnly,
   job: null
 })
 
-const show = (unreadable: string[] = [], photos = [photo('a.jpg')]): void => {
-  const folder = fotos(photos, unreadable)
+const show = (
+  unreadable: string[] = [],
+  photos = [photo('a.jpg')],
+  cloudOnly: string[] = []
+): void => {
+  const folder = fotos(photos, unreadable, cloudOnly)
   render(
     <FolderScreen
       folder={toFolderView(folder)}
@@ -73,6 +82,25 @@ describe('photos that could not be read', () => {
   it('says nothing when all of them were', () => {
     show()
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+})
+
+describe('photos that are only in the cloud', () => {
+  it('says how many, which ones and what to do, and lists them once they are downloaded', () => {
+    show([], [], ['b.jpg'])
+    const status = screen.getByRole('status')
+    expect(status).toHaveTextContent(/^1 foto está só na nuvem e ficou fora da lista/)
+    expect(screen.getByText('b.jpg')).toBeInTheDocument()
+    expect(screen.queryByText(/Nenhuma foto nesta pasta/)).toBeNull()
+    act(() => events?.onmessage({ event: 'folder:changed', payload: fotos([photo('b.jpg')]) }))
+    expect(status).toHaveTextContent('Pasta atualizada: 1 foto nova.')
+    expect(status).not.toHaveTextContent('nuvem')
+  })
+
+  it('does not take a photo that left this computer for a removed one', () => {
+    show()
+    act(() => events?.onmessage({ event: 'folder:changed', payload: fotos([], [], ['a.jpg']) }))
+    expect(screen.getByRole('status')).toHaveTextContent(/^1 foto está só na nuvem/)
   })
 })
 

@@ -13,7 +13,7 @@ A interface usa [Vitest](https://vitest.dev); o app, os testes do próprio Rust.
 - **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
 - **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
 - **Mesma cor dos dois lados:** a prévia (TypeScript) e as fotos gravadas (Rust) são comparadas com os mesmos resultados de referência.
-- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias, a confirmação ao fechar a janela e a validação dos comandos.
+- **App:** varredura da pasta (com progresso, cancelamento e fotos só na nuvem), manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias, a confirmação ao fechar a janela e a validação dos comandos.
 - **Instalador:** as chaves do menu de contexto em `src-tauri/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.
