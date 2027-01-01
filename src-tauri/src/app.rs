@@ -165,7 +165,10 @@ impl Lume {
         // Before reading it, so nothing that changes meanwhile is missed.
         self.watch(folder);
         let view = self.view(folder)?;
-        self.settings.add_recent(&folder.to_string_lossy())?;
+        // The photos are read: a list that cannot be saved now does not keep them from opening.
+        if let Err(e) = self.settings.add_recent(&folder.to_string_lossy()) {
+            eprintln!("[settings] cannot save the recent folders: {e}");
+        }
         Ok(view)
     }
 
@@ -303,7 +306,7 @@ mod tests {
     use tauri::ipc::InvokeResponseBody;
 
     use super::*;
-    use crate::files::test_support::source;
+    use crate::files::test_support::{lock, source};
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -356,6 +359,18 @@ mod tests {
         assert_eq!(env.app.recent(), [RecentFolder { path: env.path(), name: "fotos".into() }]);
         assert!(env.app.open(&env.path()).is_ok());
         assert_eq!(env.app.forget(&env.path()).unwrap(), []);
+    }
+
+    #[test]
+    fn opens_the_folder_even_if_the_recent_list_cannot_be_saved() {
+        let env = Env::new();
+        env.app.open_picked(&env.folder()).unwrap();
+        let _locked = lock(&env.dir.path().join("profile").join("settings.json"));
+        let other = env.dir.path().join("outra");
+        fs::create_dir(&other).unwrap();
+        assert_eq!(env.app.open_picked(&other).unwrap().name, "outra");
+        // For this session, at least.
+        assert_eq!(env.app.recent()[0].name, "outra");
     }
 
     #[test]
