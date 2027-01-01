@@ -3,6 +3,7 @@ import { compilePreset, type CompiledPreset } from '../../../shared/compile'
 import { parseCube, type CubeLut } from '../../../shared/cube'
 import type { GalleryPhoto } from '../../../shared/gallery'
 import type { PresetInfo } from '../../../shared/ipc'
+import { DEFAULT_LUT_SIZE } from '../../../shared/lut'
 import {
   fromAdjustments,
   NEUTRAL,
@@ -30,6 +31,9 @@ type Props = {
   launchError?: string
   onClose: () => void
 }
+
+/** How long the sliders must rest before a large LUT is compiled in full. */
+const REST_MS = 250
 
 const groups = [...new Set(SLIDERS.map((s) => s.group))]
 
@@ -117,11 +121,18 @@ export const PresetEditor = ({
   }, [preset.cube])
 
   const draft = fromAdjustments(adjustments)
+  const [rested, setRested] = useState(adjustments)
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(adjustments), REST_MS)
+    return () => clearTimeout(timer)
+  }, [adjustments])
+  // In full it takes up to half a second with a large cube, which would hold the slider back.
+  const rough = cube !== null && cube.size > DEFAULT_LUT_SIZE && rested !== adjustments
   const compiled = useMemo(
-    () => compilePreset(draft, cube),
+    () => compilePreset(draft, cube, rough),
     // `draft` is derived from `adjustments`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [adjustments, cube]
+    [adjustments, cube, rough]
   )
   const changed = name !== initialName || SLIDERS.some((s) => adjustments[s.key] !== start[s.key])
   useEffect(() => {

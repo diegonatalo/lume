@@ -15,14 +15,16 @@ const lutSizeFor = (size: number): number =>
 
 /**
  * The preset's color chain (imported cube, then operations) baked into one 3D
- * LUT, as `src-tauri/src/color.rs` does for the saved files.
+ * LUT, as `src-tauri/src/color.rs` does for the saved files. `rough` keeps the default size, less
+ * precise with a larger cube and many times faster.
  */
 export const compilePreset = (
   { operations, vignette }: Pick<Preset, 'operations' | 'vignette'>,
-  cube: CubeLut | null = null
+  cube: CubeLut | null = null,
+  rough = false
 ): CompiledPreset => {
   const chain = colorTransform(operations)
   const transform = cube ? (c: Rgb): Rgb => chain(sampleCube(cube, c)) : chain
-  const size = cube ? lutSizeFor(cube.size) : DEFAULT_LUT_SIZE
+  const size = cube && !rough ? lutSizeFor(cube.size) : DEFAULT_LUT_SIZE
   return { lut: compileLut(transform, size), vignette }
 }
