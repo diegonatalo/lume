@@ -134,6 +134,11 @@ impl PresetStore {
     /// renaming keeps the version.
     pub fn save(&self, draft: PresetDraft) -> AppResult<StoredPreset> {
         let _writing = self.writing.lock().unwrap();
+        self.write(draft)
+    }
+
+    /// `save`, for who already holds `writing`.
+    fn write(&self, draft: PresetDraft) -> AppResult<StoredPreset> {
         let user = self.user_presets();
         let (id, current) = match draft.id {
             Some(id) if is_built_in(&id) => {
@@ -186,7 +191,24 @@ impl PresetStore {
         }
         // Only a listed preset: the id never becomes a path of its own.
         let preset = self.user_presets().into_iter().find(|p| p.id == id).ok_or_else(unknown)?;
-        Ok(fs::remove_file(self.dir.join(format!("{}.json", preset.id)))?)
+        fs::remove_file(self.dir.join(format!("{}.json", preset.id)))?;
+        if let Some(cube) = &preset.cube
+            && self.is_unused(&cube.sha256)
+            && let Err(e) = fs::remove_file(self.cube_path(&cube.sha256))
+        {
+            eprintln!("[presets] cannot remove the LUT: {e}");
+        }
+        Ok(())
+    }
+
+    /// Whether no preset uses this LUT. False when there is no telling: a file of the folder that
+    /// was not read may be a preset that does.
+    fn is_unused(&self, hash: &str) -> bool {
+        let Ok(files) = self.file_ids() else { return false };
+        let presets = self.user_presets();
+        let read: HashSet<_> = presets.iter().map(|p| p.id.to_lowercase()).collect();
+        let used = |p: &Preset| p.cube.as_ref().is_some_and(|c| c.sha256 == hash);
+        files.is_subset(&read) && !presets.iter().any(used)
     }
 
     fn cube_path(&self, hash: &str) -> PathBuf {
@@ -203,6 +225,8 @@ impl PresetStore {
         let text = String::from_utf8_lossy(&bytes);
         let cube = parse_cube(&text).map_err(|reason| AppError::new("invalid-cube", reason))?;
         let hash = sha256(text.as_bytes());
+        // Until the preset is saved, or deleting another one could take the LUT away.
+        let _writing = self.writing.lock().unwrap();
         let stored = self.cube_path(&hash);
         fs::create_dir_all(self.dir.join("cubes"))?;
         write_atomic(&stored, text.as_bytes())?;
@@ -210,7 +234,7 @@ impl PresetStore {
         let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let name = cut(cube.title.unwrap_or(stem).trim(), 60);
-        self.save(PresetDraft {
+        self.write(PresetDraft {
             id: None,
             name: if name.trim().is_empty() { "LUT importada".into() } else { name },
             description: cut(&format!("LUT importada de {file}."), 200),
@@ -388,6 +412,37 @@ mod tests {
         assert_eq!(names(&stored), [format!("{}.cube", cube.sha256)]);
         assert_eq!(store.load_cube(&cube.sha256).unwrap().lut.size, 2);
         assert!(store.compile(&saved).is_ok());
+    }
+
+    #[test]
+    fn deletes_the_lut_with_the_last_preset_that_uses_it() {
+        let (dir, store) = setup();
+        let first = store.import_cube(&cube_file(&dir, "TITLE \"X\"\n")).unwrap().preset;
+        let second = store.import_cube(&cube_file(&dir, "TITLE \"X\"\n")).unwrap().preset;
+        let other = store.import_cube(&cube_file(&dir, "TITLE \"Y\"\n")).unwrap().preset;
+        let hash = |p: &Preset| p.cube.clone().unwrap().sha256;
+        assert_eq!(hash(&first), hash(&second));
+        store.remove(&first.id).unwrap();
+        assert!(store.compile(&second).is_ok());
+        store.remove(&second.id).unwrap();
+        let cubes = dir.path().join("presets").join("cubes");
+        assert_eq!(names(&cubes), [format!("{}.cube", hash(&other))]);
+    }
+
+    #[test]
+    fn keeps_the_lut_while_a_preset_cannot_be_read() {
+        let (dir, store) = setup();
+        let presets = dir.path().join("presets");
+        let saved = store.import_cube(&cube_file(&dir, "")).unwrap().preset;
+        let same = store.import_cube(&cube_file(&dir, "")).unwrap().preset;
+        let locked = lock(&presets.join(format!("{}.json", same.id)));
+        store.remove(&saved.id).unwrap();
+        drop(locked);
+        assert!(store.compile(&store.find(&same.id).unwrap()).is_ok());
+
+        fs::write(presets.join("newer.json"), "from a newer version").unwrap();
+        store.remove(&same.id).unwrap();
+        assert_eq!(names(&presets.join("cubes")).len(), 1);
     }
 
     #[test]
