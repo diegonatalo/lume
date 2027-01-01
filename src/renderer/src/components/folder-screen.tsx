@@ -13,12 +13,20 @@ import {
   selectionOf,
   type Choices
 } from '../lib/selection'
-import { countLabel, summaryText, unreadableText } from '../lib/summary'
+import {
+  cloudOnlyText,
+  countLabel,
+  readingText,
+  summaryText,
+  unreadableText,
+  type Reading
+} from '../lib/summary'
 import { Button } from './button'
 import { CompareDialog } from './compare-dialog'
 import { Gallery } from './gallery'
 import { OriginalsChangedDialog, OutputTakenDialog, PresetChangedDialog } from './job-dialogs'
 import { PresetEditor } from './preset-editor'
+import { ReadingProgress } from './reading-progress'
 
 type Props = {
   folder: FolderView
@@ -29,12 +37,26 @@ type Props = {
   onPresetsChanged: () => Promise<PresetInfo[]>
   /** The preset editor has, or no longer has, changes that closing it would throw away. */
   onUnsavedChange: (unsaved: boolean) => void
+  /** Another folder being opened, by another launch. */
+  reading?: Reading
+  onCancelReading?: () => void
   /** Why what another launch asked for could not be opened. */
   launchError?: string
   /** The person moved on: that error is over. */
   onClearLaunchError?: () => void
   onClose: () => void
 }
+
+const NameList = ({ title, names }: { title: string; names: string[] }): React.JSX.Element => (
+  <details className="text-sm">
+    <summary className="cursor-pointer">{title}</summary>
+    <ul className="text-ink-300 mt-1 max-h-40 list-disc overflow-y-auto pl-5">
+      {names.map((name) => (
+        <li key={name}>{name}</li>
+      ))}
+    </ul>
+  </details>
+)
 
 /** What the person already answered about a run. */
 type Answers = Pick<JobRequest, 'choice' | 'originals' | 'outputName'>
@@ -56,6 +78,8 @@ export const FolderScreen = ({
   finishedJobs,
   onPresetsChanged,
   onUnsavedChange,
+  reading = null,
+  onCancelReading = () => {},
   launchError = '',
   onClearLaunchError,
   onClose
@@ -64,6 +88,7 @@ export const FolderScreen = ({
   const [photos, setPhotos] = useState(folder.photos)
   const photosRef = useRef(photos)
   const [unreadable, setUnreadable] = useState(folder.unreadable)
+  const [cloudOnly, setCloudOnly] = useState(folder.cloudOnly)
   const [choices, setChoices] = useState<Choices>(new Map())
   const selection = useMemo(() => selectionOf(photos, choices), [photos, choices])
   const [presetId, setPresetId] = useState(presets[0]?.id ?? '')
@@ -111,7 +136,9 @@ export const FolderScreen = ({
       photosRef.current = view.photos
       setPhotos(view.photos)
       setUnreadable(view.unreadable)
-      const change = describeFolderChange(before, view.photos, view.unreadable)
+      setCloudOnly(view.cloudOnly)
+      const unread = [...view.unreadable, ...view.cloudOnly]
+      const change = describeFolderChange(before, view.photos, unread)
       if (change) setStatus(change)
     })
   }, [folder.path])
@@ -243,8 +270,10 @@ export const FolderScreen = ({
     []
   )
   // Also the ones that cannot be read now and may come back.
-  const selectAll = (selected: boolean): void =>
-    setChoices((c) => choose(c, [...photos.map((p) => p.name), ...unreadable], selected))
+  const selectAll = (selected: boolean): void => {
+    const names = [...photos.map((p) => p.name), ...unreadable, ...cloudOnly]
+    setChoices((c) => choose(c, names, selected))
+  }
   const onCompare = useCallback((photo: GalleryPhoto) => setDialog({ kind: 'compare', photo }), [])
   const edited = selectedEdited(photos, selection)
 
@@ -280,6 +309,7 @@ export const FolderScreen = ({
         <div className="min-w-0 flex-1">
           <h1
             ref={heading}
+            id="folder-name"
             tabIndex={-1}
             className="truncate text-xl font-semibold"
             title={folder.path}
@@ -368,16 +398,17 @@ export const FolderScreen = ({
           {unreadable.length > 0 && (
             <span className="mt-1 block text-amber-200">{unreadableText(unreadable.length)}</span>
           )}
+          {cloudOnly.length > 0 && (
+            <span className="mt-1 block text-amber-200">{cloudOnlyText(cloudOnly.length)}</span>
+          )}
+          {reading && <span className="mt-1 block">{readingText(reading)}</span>}
         </div>
+        <ReadingProgress reading={reading} onCancel={onCancelReading} focusAfter="folder-name" />
         {unreadable.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer">Ver as fotos que não foram lidas</summary>
-            <ul className="text-ink-300 mt-1 max-h-40 list-disc overflow-y-auto pl-5">
-              {unreadable.map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
-          </details>
+          <NameList title="Ver as fotos que não foram lidas" names={unreadable} />
+        )}
+        {cloudOnly.length > 0 && (
+          <NameList title="Ver as fotos que estão só na nuvem" names={cloudOnly} />
         )}
         <div role="alert" className="text-sm text-red-300">
           {launchError || error}
@@ -401,7 +432,7 @@ export const FolderScreen = ({
         )}
       </section>
 
-      {photos.length === 0 && unreadable.length === 0 ? (
+      {photos.length + unreadable.length + cloudOnly.length === 0 ? (
         <p className="text-ink-300 px-6">
           Nenhuma foto nesta pasta. O Lume lê JPEG, PNG, WebP e AVIF que estejam direto na pasta
           (não nas subpastas).

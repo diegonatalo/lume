@@ -17,9 +17,14 @@ export type ScannedFolder = {
   photos: ScannedPhoto[]
   /** Names of the photos that could not be opened (in use, no permission), left out of `photos`. */
   unreadable: string[]
+  /** Names of the photos whose content is only in the cloud: reading them would download them. */
+  cloudOnly: string[]
   /** The run in progress in this folder, if any. */
   job: RunningJob | null
 }
+
+/** How far the app is in the folder being opened. */
+export type FolderReading = { name: string; done: number; total: number }
 
 /** A folder ready to show: photos in order, duplicates and similar ones marked. */
 export type FolderView = Omit<ScannedFolder, 'photos'> & { photos: GalleryPhoto[] }
@@ -56,6 +61,8 @@ export type LumeCommands = {
    * Null when there is none.
    */
   folder_launch: Command<undefined, ScannedFolder | null>
+  /** Gives up on the folder being opened, if any: that command fails with `open-canceled`. */
+  folder_cancel: Command<undefined, void>
   /** Stops watching the open folder (the screen went back to the start). */
   folder_close: Command<undefined, void>
   /** Bytes the thumbnails and previews take on disk. */
@@ -70,6 +77,10 @@ export type LumeCommands = {
 export type LumeEvents = {
   'job:progress': JobProgress
   'job:done': JobSummary
+  /** From time to time, while a folder takes long to open. */
+  'folder:reading': FolderReading
+  /** It was read, or the person canceled it. */
+  'folder:read': { canceled: boolean }
   /** The open folder changed on disk: photos added, removed or replaced. */
   'folder:changed': ScannedFolder
   /** Another launch asked for a folder (null: not a folder): call folder_launch to open it. */

@@ -50,9 +50,9 @@ Nasceu para substituir um fluxo manual: as fotos do feed eram editadas por um sc
 
 | Etapa | O que acontece |
 |---|---|
-| **Abrir a pasta** | O app lista as fotos do nível de cima, calcula o SHA-256 de cada uma, procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). A pasta continua observada enquanto está aberta. |
+| **Abrir a pasta** | O app lista as fotos do nível de cima, calcula o SHA-256 de cada uma, procura a marca do Lume nos metadados e calcula um dHash de 64 bits. Duplicatas exatas são agrupadas pelo SHA-256; fotos parecidas, pela distância de Hamming entre os dHash (até 10 bits). Fotos que estão só na nuvem (OneDrive e parecidos) ficam fora da lista, com aviso, para nada ser baixado; quando a pessoa as baixa, elas entram. A pasta continua observada enquanto está aberta. |
 | **Preset** | Um JSON versionado com as operações de cor, a vinheta e, se veio de um `.cube`, a LUT importada. Tudo vira uma LUT 3D de 33³; com um `.cube` de outro tamanho, a LUT usa um múltiplo da grade dele, com pelo menos 33 pontos por lado, para não perder precisão; a vinheta é aplicada depois, pela posição do pixel. |
-| **Prévia** | O editor compila a LUT na própria interface a cada mudança e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento das fotos gravadas. |
+| **Prévia** | O editor compila a LUT na própria interface a cada mudança (com um `.cube` grande, uma versão mais leve enquanto o controle se move) e a envia como textura 3D; o shader repete a interpolação, a vinheta e o arredondamento das fotos gravadas. |
 | **Planejar** | O manifesto `.lume.json` da pasta de saída diz, por foto, o hash da original, o preset, a versão e o hash dos parâmetros. Com ele o app decide o que pular, o que refazer e que nome dar a cada saída. Uma edição feita de outra original só é substituída se a pessoa escolher; a outra opção grava `foto-2.jpg` e deixa a antiga como está. |
 | **Editar** | Uma thread por núcleo (menos um), ou menos se as fotos forem grandes demais para a memória livre, lê a foto com a libvips (orientação EXIF, conversão para sRGB), aplica a LUT e a vinheta e grava JPEG 97 com croma 4:4:4 num `.tmp`. |
 | **Gravar** | O app renomeia o `.tmp` e atualiza o manifesto a cada foto. Duplicatas incluídas são copiadas da primeira. Fechar a janela no meio de uma aplicação, ou com um preset não salvo, pede confirmação. |
@@ -112,7 +112,7 @@ A interface usa [Vitest](https://vitest.dev); o app, os testes do próprio Rust.
 - **Presets e editor:** cada preset do app abre no editor e salva de volta igual; presets do usuário com versões; leitura e escrita de `.cube`.
 - **Fotos parecidas:** dHash, distância de Hamming e grupos encadeados.
 - **Mesma cor dos dois lados:** a prévia (TypeScript) e as fotos gravadas (Rust) são comparadas com os mesmos resultados de referência.
-- **App:** varredura da pasta, manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias, a confirmação ao fechar a janela e a validação dos comandos.
+- **App:** varredura da pasta (com progresso, cancelamento e fotos só na nuvem), manifesto, gravação atômica, cancelamento, sobras de `.tmp`, fotos corrompidas, pastas recentes, acesso só a pastas escolhidas, observação da pasta, argumentos de linha de comando, endereços das imagens, limite e limpeza das prévias, a confirmação ao fechar a janela e a validação dos comandos.
 - **Instalador:** as chaves do menu de contexto em `src-tauri/installer.nsh` e o ícone `.ico`.
 
 Para reexecutar ao salvar: `pnpm test:watch`.

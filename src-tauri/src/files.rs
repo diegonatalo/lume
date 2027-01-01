@@ -71,6 +71,14 @@ pub mod test_support {
         OpenOptions::new().read(true).share_mode(0).open(path).unwrap()
     }
 
+    /// Marks a file as one whose content is not in this computer, or takes the mark off.
+    pub fn set_cloud_only(path: &Path, cloud: bool) {
+        let mark = if cloud { "+O" } else { "-O" };
+        let done = std::process::Command::new("attrib").arg(mark).arg(path).output().unwrap();
+        // It reports its errors in the output.
+        assert!(done.status.success() && done.stdout.is_empty(), "{done:?}");
+    }
+
     /// Names in a folder, sorted.
     pub fn names(dir: &Path) -> Vec<String> {
         let mut names: Vec<_> = std::fs::read_dir(dir)

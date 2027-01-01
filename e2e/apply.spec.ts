@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
@@ -175,6 +176,28 @@ test('follows photos added and removed while the folder is open', async ({
   copyFileSync(join(SOURCES, 'tones.webp'), join(photoDir, 'tones.webp'))
   await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: 'Incluir tones.webp' })).not.toBeChecked()
+})
+
+test('leaves out the photos that are only in the cloud until they are downloaded', async ({
+  app,
+  page,
+  photoDir
+}) => {
+  // As OneDrive marks a file whose content is not in this computer.
+  const mark = (sign: '+' | '-'): void => {
+    execFileSync('attrib', [`${sign}O`, join(photoDir, 'tones.webp')])
+  }
+  mark('+')
+  answerDialogs(app, photoDir)
+  await page.getByRole('button', { name: 'Escolher pasta' }).click()
+  await expect(page.getByText('5 fotos · 3 selecionadas')).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('1 foto está só na nuvem')
+  await page.getByText('Ver as fotos que estão só na nuvem').click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'tones.webp' })).toBeVisible()
+  await expectNoA11yViolations(page)
+  mark('-')
+  await expect(page.getByText('6 fotos · 4 selecionadas')).toBeVisible()
+  await expect(page.getByRole('status')).not.toContainText('nuvem')
 })
 
 test('marks the photo it cannot read in the gallery', async ({ app, page, photoDir }) => {

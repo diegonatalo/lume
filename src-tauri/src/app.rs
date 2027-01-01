@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,12 +28,15 @@ use crate::watcher::FolderWatcher;
 const WATCH_QUIET: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FolderView {
     pub path: PathBuf,
     pub name: String,
     pub photos: Vec<ScannedPhoto>,
     /// Names of the photos that could not be opened, left out of `photos`.
     pub unreadable: Vec<String>,
+    /// Names of the photos left out because reading them would download them.
+    pub cloud_only: Vec<String>,
     /// The run in progress in this folder, if any.
     pub job: Option<RunningJob>,
 }
@@ -51,6 +55,12 @@ pub enum Event {
     JobProgress(JobProgress),
     #[serde(rename = "job:done")]
     JobDone(JobSummary),
+    /// A folder that takes a while to open.
+    #[serde(rename = "folder:reading")]
+    FolderReading { name: String, done: usize, total: usize },
+    /// It was read, or the person canceled it.
+    #[serde(rename = "folder:read")]
+    FolderRead { canceled: bool },
     /// The open folder changed on disk: photos added, removed or replaced.
     #[serde(rename = "folder:changed")]
     FolderChanged(FolderView),
@@ -73,6 +83,8 @@ pub struct Lume {
     jobs: Arc<Jobs>,
     /// Content hash -> path of the photos in the folders opened in this session.
     photos: Mutex<HashMap<String, PathBuf>>,
+    /// Set to cancel the folder being opened, if any.
+    opening: Mutex<Option<Arc<AtomicBool>>>,
     /// The folder on the screen.
     watcher: Mutex<Option<FolderWatcher>>,
     /// Folder from the command line, waiting for the page to ask for it.
@@ -91,6 +103,7 @@ impl Lume {
             previews: Previews::new(data.join("cache")),
             jobs: Arc::default(),
             photos: Mutex::default(),
+            opening: Mutex::default(),
             watcher: Mutex::default(),
             launch: Mutex::new(launch),
             page: Mutex::default(),
@@ -133,38 +146,66 @@ impl Lume {
         }
     }
 
-    fn view(&self, folder: &Path) -> AppResult<FolderView> {
-        let Scan { photos, unreadable } = self.scanner.scan(folder)?;
+    /// Reads a folder the person asked for, who sees the progress and may cancel. Another one
+    /// takes its place.
+    fn read(&self, folder: &Path) -> AppResult<Scan> {
+        let canceled = Arc::new(AtomicBool::new(false));
+        if let Some(before) = self.opening.lock().unwrap().replace(canceled.clone()) {
+            before.store(true, Ordering::Relaxed);
+        }
+        let scan = self.scanner.scan_until(folder, &canceled, |done, total| {
+            if !canceled.load(Ordering::Relaxed) {
+                self.emit(Event::FolderReading { name: folder_name(folder), done, total });
+            }
+        });
+        let mut opening = self.opening.lock().unwrap();
+        if opening.as_ref().is_some_and(|current| Arc::ptr_eq(current, &canceled)) {
+            *opening = None;
+            self.emit(Event::FolderRead { canceled: matches!(scan, Ok(None)) });
+        }
+        scan?.ok_or_else(|| AppError::new("open-canceled", "Leitura cancelada."))
+    }
+
+    /// The person gave up on the folder being opened.
+    pub fn cancel_opening(&self) {
+        if let Some(opening) = &*self.opening.lock().unwrap() {
+            opening.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn view(&self, folder: &Path, scan: Scan) -> FolderView {
+        let Scan { photos, unreadable, cloud_only } = scan;
         let paths = photos.iter().map(|p| (p.hash.clone(), folder.join(&p.name)));
         self.photos.lock().unwrap().extend(paths);
         let job = self.jobs.current(folder);
         let name = folder_name(folder);
-        Ok(FolderView { path: folder.to_owned(), name, photos, unreadable, job })
+        FolderView { path: folder.to_owned(), name, photos, unreadable, cloud_only, job }
     }
 
-    fn watch(self: &Arc<Self>, folder: &Path) {
-        let mut watcher = self.watcher.lock().unwrap();
-        if watcher.as_ref().is_some_and(|w| w.folder() == folder) {
-            return;
-        }
+    fn watch(self: &Arc<Self>, folder: &Path) -> Option<FolderWatcher> {
         let (app, changed) = (Arc::downgrade(self), folder.to_owned());
         let on_change = move || {
             let Some(app) = app.upgrade() else { return };
-            match app.view(&changed) {
-                Ok(view) => app.emit(Event::FolderChanged(view)),
+            match app.scanner.scan(&changed) {
+                Ok(scan) => app.emit(Event::FolderChanged(app.view(&changed, scan))),
                 Err(e) => eprintln!("[watch] rescan failed: {e:?}"),
             }
         };
         // Without it (network drive, for one) the folder opens, just without live updates.
-        *watcher = FolderWatcher::start(folder, WATCH_QUIET, on_change)
+        FolderWatcher::start(folder, WATCH_QUIET, on_change)
             .inspect_err(|e| eprintln!("[watch] cannot watch: {e}"))
-            .ok();
+            .ok()
     }
 
     fn show(self: &Arc<Self>, folder: &Path) -> AppResult<FolderView> {
-        // Before reading it, so nothing that changes meanwhile is missed.
-        self.watch(folder);
-        let view = self.view(folder)?;
+        // Before reading it, so nothing that changes meanwhile is missed. The folder on the screen
+        // stays watched: this one may not open.
+        let watched = self.watcher.lock().unwrap().as_ref().is_some_and(|w| w.folder() == folder);
+        let watcher = if watched { None } else { self.watch(folder) };
+        let view = self.view(folder, self.read(folder)?);
+        if !watched {
+            *self.watcher.lock().unwrap() = watcher;
+        }
         // The photos are read: a list that cannot be saved now does not keep them from opening.
         if let Err(e) = self.settings.add_recent(&folder.to_string_lossy()) {
             eprintln!("[settings] cannot save the recent folders: {e}");
@@ -301,12 +342,13 @@ pub fn reveal_failed() -> AppError {
 mod tests {
     use std::fs;
     use std::sync::mpsc::{Receiver, channel};
+    use std::thread;
 
     use serde_json::{Value, json};
     use tauri::ipc::InvokeResponseBody;
 
     use super::*;
-    use crate::files::test_support::{lock, source};
+    use crate::files::test_support::{lock, set_cloud_only, source};
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -398,6 +440,66 @@ mod tests {
         env.app.close();
         fs::remove_file(env.folder().join("b.png")).unwrap();
         assert!(env.events.recv_timeout(Duration::from_millis(900)).is_err());
+    }
+
+    #[test]
+    fn cancels_a_folder_that_takes_long_and_keeps_watching_the_one_on_the_screen() {
+        let env = Env::new();
+        env.app.open_picked(&env.folder()).unwrap();
+        let big = env.dir.path().join("grande");
+        fs::create_dir(&big).unwrap();
+        for i in 0..20 {
+            fs::copy(source("noise.png"), big.join(format!("{i}.png"))).unwrap();
+        }
+        let app = &env.app;
+        let stalled = app.scanner.stall();
+        let error = thread::scope(|scope| {
+            let opening = scope.spawn(|| app.open_picked(&big).unwrap_err());
+            let reading = env.event("folder:reading");
+            assert_eq!(reading, json!({ "name": "grande", "done": 0, "total": 20 }));
+            env.app.cancel_opening();
+            drop(stalled);
+            opening.join().unwrap()
+        });
+        assert_eq!(error.code, "open-canceled");
+        assert_eq!(env.event("folder:read"), json!({ "canceled": true }));
+        assert_eq!(env.app.recent().len(), 1);
+
+        fs::copy(source("noise.png"), env.folder().join("b.png")).unwrap();
+        assert_eq!(env.event("folder:changed")["name"], "fotos");
+        // Nothing of the cancel is left for the next time.
+        assert_eq!(env.app.open_picked(&big).unwrap().photos.len(), 20);
+    }
+
+    #[test]
+    fn opening_another_folder_gives_up_on_the_one_before() {
+        let env = Env::new();
+        let other = env.dir.path().join("outra");
+        fs::create_dir(&other).unwrap();
+        let (app, folder) = (&env.app, env.folder());
+        let stalled = app.scanner.stall();
+        thread::scope(|scope| {
+            let first = scope.spawn(|| app.open_picked(&folder).unwrap_err());
+            env.event("folder:reading");
+            // Empty: there is nothing to wait for.
+            assert_eq!(env.app.open_picked(&other).unwrap().name, "outra");
+            drop(stalled);
+            assert_eq!(first.join().unwrap().code, "open-canceled");
+        });
+        assert_eq!(env.event("folder:read"), json!({ "canceled": false }));
+        assert!(env.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn adds_a_photo_to_the_list_once_it_is_downloaded() {
+        let env = Env::new();
+        let photo = env.folder().join("a.jpg");
+        set_cloud_only(&photo, true);
+        let view = env.app.open_picked(&env.folder()).unwrap();
+        assert_eq!((view.photos.len(), view.cloud_only), (0, vec!["a.jpg".to_owned()]));
+        set_cloud_only(&photo, false);
+        let view = env.event("folder:changed");
+        assert_eq!((&view["photos"][0]["name"], &view["cloudOnly"]), (&json!("a.jpg"), &json!([])));
     }
 
     fn request(env: &Env, preset: &str) -> JobRequest {

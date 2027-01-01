@@ -176,6 +176,8 @@ const USED: &str = "Sem permissão para gravar ou arquivo em uso.";
 const GONE: &str = "A foto não está mais na pasta.";
 const UNREADABLE: &str = "Sem permissão para ler esta foto ou ela está em uso por outro programa.";
 
+const CLOUD: &str = "A foto está só na nuvem. Baixe-a e aplique de novo.";
+
 /// Windows: another program has the file open.
 fn is_locked(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(32 | 33))
@@ -466,7 +468,7 @@ impl Jobs {
 
         // Before anything slow, so a double click cannot start two runs.
         let reservation = self.reserve(folder)?;
-        let Scan { photos, unreadable } = scan()?;
+        let Scan { photos, unreadable, cloud_only } = scan()?;
         let by_name: HashMap<_, _> = photos.iter().map(|p| (p.name.as_str(), p)).collect();
         let mut seen = HashSet::new();
         let (mut included, mut failed) = (vec![], vec![]);
@@ -474,7 +476,11 @@ impl Jobs {
             if let Some(photo) = by_name.get(name.as_str()) {
                 included.push(PlanPhoto { name: photo.name.clone(), hash: photo.hash.clone() });
             } else {
-                let message = if unreadable.contains(name) { UNREADABLE } else { GONE };
+                let message = match name {
+                    name if unreadable.contains(name) => UNREADABLE,
+                    name if cloud_only.contains(name) => CLOUD,
+                    _ => GONE,
+                };
                 failed.push(JobFailure { name: name.clone(), message: message.into() });
             }
         }
@@ -483,7 +489,8 @@ impl Jobs {
                 AppError::new("nothing-selected", "Nenhuma foto selecionada.")
             } else {
                 let message = "Nenhuma das fotos selecionadas pôde ser lida. Veja se elas \
-                    continuam na pasta e se não estão em uso por outro programa.";
+                    continuam na pasta, se não estão só na nuvem e se não estão em uso por outro \
+                    programa.";
                 AppError::new("nothing-readable", message)
             });
         }
@@ -493,8 +500,8 @@ impl Jobs {
             version: preset.version,
             params_hash: preset.params_hash(),
         };
-        let folder_names: Vec<_> =
-            photos.iter().map(|p| p.name.clone()).chain(unreadable).collect();
+        let read = photos.iter().map(|p| p.name.clone());
+        let folder_names: Vec<_> = read.chain(unreadable).chain(cloud_only).collect();
         let output_name = match named {
             Some(name) => name.to_owned(),
             None => new_folder_name(folder, preset, &preset_ref, &folder_names)?,
@@ -806,7 +813,7 @@ mod tests {
     use std::sync::mpsc::Sender;
 
     use super::*;
-    use crate::files::test_support::{lock, names, source};
+    use crate::files::test_support::{lock, names, set_cloud_only, source};
     use crate::images::facts;
     use crate::presets::{Operation, built_in};
     use crate::scan::Scanner;
@@ -1404,20 +1411,25 @@ mod tests {
     #[test]
     fn accounts_for_every_photo_asked_for_even_the_ones_it_could_not_read() {
         let env = env();
-        let names = ["gradient.png", "scene.jpg", "gone.jpg"];
+        let names = ["gradient.png", "scene.jpg", "tones.webp", "gone.jpg"];
         let request = include(env.everything(), &names);
         let locked = lock(&env.dir.path().join("scene.jpg"));
+        set_cloud_only(&env.dir.path().join("tones.webp"), true);
         let summary = env.apply(&request).2;
-        assert_eq!(counts(&summary), [1, 0, 0, 2, 0]);
+        assert_eq!(counts(&summary), [1, 0, 0, 3, 0]);
         let failed =
             |name: &str, message: &str| JobFailure { name: name.into(), message: message.into() };
-        assert_eq!(summary.failed, [failed("scene.jpg", UNREADABLE), failed("gone.jpg", GONE)]);
+        let scene = failed("scene.jpg", UNREADABLE);
+        let tones = failed("tones.webp", CLOUD);
+        assert_eq!(summary.failed, [scene, tones, failed("gone.jpg", GONE)]);
+
+        set_cloud_only(&env.dir.path().join("tones.webp"), false);
 
         // None at all: nothing runs.
         let alone = include(env.everything(), &["scene.jpg"]);
         assert_eq!(env.refused(&alone).unwrap_err().code, "nothing-readable");
         drop(locked);
-        assert_eq!(counts(&env.apply(&request).2), [1, 0, 1, 1, 0]);
+        assert_eq!(counts(&env.apply(&request).2), [2, 0, 1, 1, 0]);
     }
 
     #[test]

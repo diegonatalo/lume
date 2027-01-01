@@ -20,6 +20,7 @@
     "allow-folder-forget",
     "allow-folder-reveal",
     "allow-folder-launch",
+    "allow-folder-cancel",
     "allow-folder-close",
     "allow-previews-usage",
     "allow-previews-clear",

@@ -13,6 +13,7 @@ it('puts the photos in natural order before marking the duplicates', () => {
     path: 'C:\\fotos',
     name: 'fotos',
     unreadable: [],
+    cloudOnly: [],
     photos: [photo('Praia.webp', 'c'), photo('foto-10.png', 'a'), photo('foto-2.png', 'a')],
     job: null
   })
