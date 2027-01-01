@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -62,6 +63,21 @@ impl PresetStore {
             compiled: Mutex::default(),
             changed: Mutex::default(),
         }
+    }
+
+    /// Names (without `.json`) of the files in the presets folder, in lower case, as Windows
+    /// compares them. Also of the ones that are not valid presets or cannot be read now.
+    fn file_ids(&self) -> io::Result<HashSet<String>> {
+        let entries = match fs::read_dir(&self.dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HashSet::new()),
+            entries => entries?,
+        };
+        let mut ids = HashSet::new();
+        for entry in entries {
+            let name = entry?.file_name().to_string_lossy().to_lowercase();
+            ids.extend(name.strip_suffix(".json").map(str::to_owned));
+        }
+        Ok(ids)
     }
 
     fn user_presets(&self) -> Vec<Preset> {
@@ -131,8 +147,9 @@ impl PresetStore {
                 (id, Some(current))
             }
             None => {
-                let taken: HashSet<_> =
-                    built_in().iter().chain(&user).map(|p| p.id.as_str()).collect();
+                let files = self.file_ids()?;
+                let app = built_in().iter().map(|p| p.id.as_str());
+                let taken = app.chain(files.iter().map(String::as_str)).collect();
                 (unique_id(&slugify(&draft.name), &taken), None)
             }
         };
@@ -235,7 +252,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::files::test_support::names;
+    use crate::files::test_support::{lock, names};
     use crate::presets::{Operation, Vignette};
 
     fn setup() -> (tempfile::TempDir, PresetStore) {
@@ -335,6 +352,21 @@ mod tests {
         fs::write(presets.join("mine.json"), preset("mine")).unwrap();
         assert_eq!(store.find("mine").unwrap().version, 9);
         assert_eq!(names(&presets).len(), 4);
+    }
+
+    #[test]
+    fn never_writes_a_new_preset_over_a_file_it_could_not_read() {
+        let (dir, store) = setup();
+        let presets = dir.path().join("presets");
+        let saved = store.save(draft()).unwrap().preset;
+        fs::write(presets.join("Noite-Azul-2.json"), "from a newer version").unwrap();
+        // In use by another program for a moment: out of the list, not gone.
+        let locked = lock(&presets.join("noite-azul.json"));
+        assert_eq!(store.save(draft()).unwrap().preset.id, "noite-azul-3");
+        drop(locked);
+        assert_eq!(store.find("noite-azul").unwrap(), saved);
+        let newer = fs::read_to_string(presets.join("Noite-Azul-2.json")).unwrap();
+        assert_eq!(newer, "from a newer version");
     }
 
     fn cube_file(dir: &tempfile::TempDir, title: &str) -> PathBuf {
