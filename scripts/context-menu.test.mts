@@ -33,4 +33,15 @@ describe('installer context menu', () => {
     ])
     expect(commandArguments(install[1].command, 'C:\\a b')).toEqual(['C:\\a b'])
   })
+
+  it('splits the command after putting the folder in, as Windows does', () => {
+    // The backslash of the drive escapes the quote that follows it.
+    expect(commandArguments(install[1].command, 'D:\\')).toEqual(['D:"'])
+    expect(commandArguments('lume.exe "%V" --x "a\\\\" b', 'D:\\Fotos')).toEqual([
+      'D:\\Fotos',
+      '--x',
+      'a\\',
+      'b'
+    ])
+  })
 })

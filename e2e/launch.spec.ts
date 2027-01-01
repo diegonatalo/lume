@@ -1,6 +1,6 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, parse, resolve } from 'node:path'
 import sharp from 'sharp'
 import { commandArguments, parseContextMenu } from '../scripts/context-menu.mts'
 import { expect, folderName, launchAgain, launchApp, removeFolder, test } from './fixtures'
@@ -143,5 +143,14 @@ test('runs the commands the installer registers for "Abrir no Lume"', async ({
     } finally {
       await app.close()
     }
+  }
+
+  // The menu also shows on the empty space of a drive.
+  const drive = parse(photoDir).root
+  const app = await launchApp(userDataDir, commandArguments(install[1].command, drive))
+  try {
+    await expect(app.page.getByRole('heading', { level: 1, name: drive })).toBeVisible()
+  } finally {
+    await app.close()
   }
 })

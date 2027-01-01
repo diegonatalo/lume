@@ -39,10 +39,31 @@ export const parseContextMenu = (
 }
 
 /**
- * The arguments Windows passes for a registry command such as
- * `"$INSTDIR\lume.exe" "%1"`, with `%1`/`%V` replaced by `path`.
+ * Splits a command line as Windows programs do: a backslash is only special before a quote, where
+ * `\\` is one backslash and `\"` a quote of the argument itself.
+ */
+const splitCommandLine = (line: string): string[] => {
+  const parts: string[] = []
+  let part: string | null = null
+  let quoted = false
+  for (const [token, slashes, quote] of line.matchAll(/(\\*)(")|\\+|[^\\"]/g)) {
+    if (quote) {
+      part = (part ?? '') + '\\'.repeat(slashes.length / 2)
+      if (slashes.length % 2) part += '"'
+      else quoted = !quoted
+    } else if (!quoted && /\s/.test(token)) {
+      if (part !== null) parts.push(part)
+      part = null
+    } else part = (part ?? '') + token
+  }
+  if (part !== null) parts.push(part)
+  return parts
+}
+
+/**
+ * The arguments the app gets for a registry command such as `"$INSTDIR\lume.exe" "%1"`. As
+ * Explorer does, `%1`/`%V` become `path` in the text of the command, which is split only then.
  */
 export const commandArguments = (command: string, path: string): string[] => {
-  const parts = [...command.matchAll(/"([^"]*)"|(\S+)/g)].map(([, quoted, bare]) => quoted ?? bare)
-  return parts.slice(1).map((part) => part.replace(/%[1V]/g, path))
+  return splitCommandLine(command.replace(/%[1V]/g, () => path)).slice(1)
 }
