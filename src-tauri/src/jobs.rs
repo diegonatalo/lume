@@ -409,6 +409,15 @@ fn remove_leftovers(dir: &Path, leftovers: &[String]) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the output folder. True if it was not there.
+fn make_folder(dir: &Path) -> io::Result<bool> {
+    match fs::create_dir(dir) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 fn now() -> String {
     let format =
         format_description!("[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z");
@@ -520,7 +529,7 @@ impl Jobs {
             }
         };
 
-        fs::create_dir_all(&output_dir).map_err(output_failed)?;
+        let made = make_folder(&output_dir).map_err(output_failed)?;
         remove_leftovers(&output_dir, &leftovers).map_err(output_failed)?;
         // Saved before the first photo: it claims the folder for Lume, even if the run is canceled
         // right away, and the files about to be written, even if the app is killed.
@@ -532,7 +541,14 @@ impl Jobs {
             let saved =
                 write_atomic(&output_dir.join(MANIFEST_NAME), manifest.to_json().as_bytes());
             match saved {
-                Err(e) if new => return Err(output_failed(e)),
+                Err(e) if new => {
+                    // Without a manifest, the next try would take the folder for someone else's.
+                    // Only an empty folder is removed.
+                    if made && let Err(e) = fs::remove_dir(&output_dir) {
+                        eprintln!("[jobs] cannot remove the new output folder: {e}");
+                    }
+                    return Err(output_failed(e));
+                }
                 // Another program has it open: the run saves it again after each photo.
                 Err(e) => eprintln!("[jobs] manifest write failed: {e}"),
                 Ok(()) => {}
@@ -1095,6 +1111,49 @@ mod tests {
         other.preset = built_in()[1].clone();
         let request = JobRequest { output_name: Some("dark-feed".into()), ..other.everything() };
         assert!(matches!(other.refused(&request).unwrap(), JobStart::OutputTaken { .. }));
+    }
+
+    /// While it lives, no file can be made in the folders inside `dir`; folders can.
+    struct NoNewFiles<'a>(&'a Path);
+
+    impl<'a> NoNewFiles<'a> {
+        const EVERYONE: &'static str = "*S-1-1-0";
+
+        fn inside(dir: &'a Path) -> Self {
+            Self::icacls(dir, &["/deny", &format!("{}:(CI)(IO)(WD)", Self::EVERYONE)]);
+            Self(dir)
+        }
+
+        fn icacls(dir: &Path, args: &[&str]) {
+            let done = std::process::Command::new("icacls").arg(dir).args(args).output().unwrap();
+            assert!(done.status.success(), "{done:?}");
+        }
+    }
+
+    impl Drop for NoNewFiles<'_> {
+        fn drop(&mut self) {
+            Self::icacls(self.0, &["/remove:d", Self::EVERYONE]);
+        }
+    }
+
+    #[test]
+    fn leaves_no_folder_behind_when_the_first_manifest_cannot_be_written() {
+        let env = env();
+        let blocked = NoNewFiles::inside(env.dir.path());
+        assert_eq!(env.refused(&env.everything()).unwrap_err().code, "output-failed");
+        assert!(!env.out("").exists());
+        drop(blocked);
+        assert_eq!(counts(&env.apply_all()), [3, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn removes_only_a_folder_it_just_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("new");
+        assert!(make_folder(&new).unwrap());
+        assert!(!make_folder(&new).unwrap());
+        fs::write(dir.path().join("file"), "x").unwrap();
+        assert!(make_folder(&dir.path().join("file")).is_err());
     }
 
     #[test]
